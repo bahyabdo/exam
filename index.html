@@ -135,8 +135,8 @@ body.exam input,body.exam textarea{
 }
 #wm{position:fixed;inset:0;pointer-events:none;z-index:40;animation:wmMove 18s linear infinite}
 @keyframes wmMove{0%{background-position:0 0}50%{background-position:120px 80px}100%{background-position:0 0}}
-#proctorCamBox{position:fixed;bottom:14px;left:14px;z-index:45;background:var(--card);border:2px solid #0ea5e9;border-radius:12px;padding:4px;box-shadow:0 8px 20px rgba(0,0,0,.2);text-align:center}
-#proctorCam{width:110px;height:82px;border-radius:8px;object-fit:cover;display:block;transform:scaleX(-1)}
+#proctorCamBox{position:fixed;bottom:8px;left:50%;transform:translateX(-50%);z-index:45;background:var(--card);border:1px solid #0ea5e9;border-radius:10px;padding:2px;box-shadow:0 4px 12px rgba(0,0,0,.15);text-align:center;opacity:.8;pointer-events:none}
+#proctorCam{width:72px;height:54px;border-radius:8px;object-fit:cover;display:block;transform:scaleX(-1)}
 @media print{body{display:none!important}}
 </style>
 </head>
@@ -181,7 +181,8 @@ const qEq = (field, val) => `orderBy=${encodeURIComponent(JSON.stringify(field))
 function toast(m){const t=document.createElement('div');t.className='toast';t.textContent=m;document.body.appendChild(t);setTimeout(()=>t.remove(),4500)}
 let teacher = JSON.parse(localStorage.getItem('itqan_teacher')||'null');
 let impTeacher = null;
-let sysCfg = {maintenance:false, announcement:''};
+const cleanPoll = n => Math.min(120, Math.max(10, Number(n) || 15));
+let sysCfg = {maintenance:false, announcement:'', pollSec:15};
 const realIsRoot = () => teacher && String(teacher.email||'').toLowerCase() === ROOT_EMAIL;
 const isRoot = () => realIsRoot() && !impTeacher;
 const activeTeacher = () => impTeacher || teacher;
@@ -1039,6 +1040,7 @@ async function builder(id){
 async function live(id){
   clearLoops();
   let ex = await fb(`exams/${id}`);
+  try{ const ps = await fb('sysConfig/pollSec'); if(ps) sysCfg.pollSec = cleanPoll(ps); }catch{}
   await fb(`exams/${id}`, 'PATCH', {lastUsed:Date.now()}).catch(()=>{});
   const rot = async(isNewOpen=false) => {
     const code = String(10000000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 90000000));
@@ -1091,7 +1093,7 @@ async function live(id){
         if(left<=0){ left=ex.rotate; rot(); }
       },1000));
     }
-    loops.push(setInterval(poll, 15000));
+    loops.push(setInterval(poll, cleanPoll(sysCfg.pollSec) * 1000));
   };
   if(ex.open && !ex.code) await rot(); else draw();
   poll(); startTimers();
@@ -1271,7 +1273,7 @@ async function rootPanel(onlyInactive=false){
     fb('sysConfig').catch(()=>({})),
     fb('qbank?shallow=true').catch(()=>false)
   ]);
-  sysCfg = {maintenance:!!cfgObj?.maintenance, announcement:cfgObj?.announcement||''};
+  sysCfg = {maintenance:!!cfgObj?.maintenance, announcement:cfgObj?.announcement||'', pollSec:cleanPoll(cfgObj?.pollSec)};
   const now = Date.now();
   const INACTIVE_MS = 60 * 24 * 60 * 60 * 1000;
   const examsList = Object.values(examsObj || {});
@@ -1326,6 +1328,15 @@ async function rootPanel(onlyInactive=false){
         <button class="btn pri sm" id="annSave">نشر</button>
         ${sysCfg.announcement?'<button class="btn bad sm" id="annClr">مسح</button>':''}
       </div>
+    </div>
+  </div>
+  <div class="card" style="margin-bottom:16px">
+    <h2>⏱️ سرعة تحديث لوحة المعلم المباشرة (للتحكم في الاستهلاك)</h2>
+    <p class="mut" style="margin-bottom:10px">تحدد كل كم ثانية تُحدّث لوحة المعلم قائمة الطلاب أثناء الاختبار، وتنطبق على جميع المعلمين. كلما زاد الفاصل قلّ استهلاك التحميل من قاعدة البيانات (راجع Usage في Firebase لتقرر).</p>
+    <div class="row">
+      <select id="pollSel" style="margin:0;max-width:260px">${[10,15,30,60,120].map(v=>`<option value="${v}" ${cleanPoll(sysCfg.pollSec)===v?'selected':''}>كل ${v} ثانية${v===15?' (الافتراضي)':''}</option>`).join('')}</select>
+      <button class="btn pri sm" id="pollSave">حفظ</button>
+      <span class="badge b-info">الحالي: كل ${cleanPoll(sysCfg.pollSec)} ثانية</span>
     </div>
   </div>
   <div class="grid4" style="margin-bottom:16px">
@@ -1410,6 +1421,13 @@ async function rootPanel(onlyInactive=false){
     await fb('sysConfig', 'PATCH', {maintenance: nextState});
     sysCfg.maintenance = nextState;
     toast(nextState ? 'تم تفعيل وضع الصيانة الشامل' : 'تم إيقاف وضع الصيانة وإعادة فتح المنصة');
+    rootPanel(onlyInactive);
+  };
+  $('#pollSave').onclick = async () => {
+    const v = cleanPoll($('#pollSel').value);
+    await fb('sysConfig', 'PATCH', {pollSec: v});
+    sysCfg.pollSec = v;
+    toast('تم حفظ فاصل تحديث لوحة المعلم: كل ' + v + ' ثانية');
     rootPanel(onlyInactive);
   };
   $('#annSave').onclick = async () => {
@@ -2098,7 +2116,7 @@ document.addEventListener('selectionchange',()=>{
 (async()=>{
   try{
     const cfg = await fb('sysConfig');
-    if(cfg) sysCfg = {maintenance:!!cfg.maintenance, announcement:cfg.announcement||''};
+    if(cfg) sysCfg = {maintenance:!!cfg.maintenance, announcement:cfg.announcement||'', pollSec:cleanPoll(cfg.pollSec)};
   }catch{}
   const params = new URLSearchParams(location.search);
   if(params.get('admin') === 'itqan' && realIsRoot()) rootPanel();
