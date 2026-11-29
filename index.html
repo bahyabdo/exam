@@ -692,6 +692,7 @@ async function dash(){
     if((now - lastAct) > FIVE_MONTHS_MS){
       await fb(`attempts/${e.id}`, 'DELETE').catch(()=>{});
       await fb(`attemptsMeta/${e.id}`, 'DELETE').catch(()=>{});
+      await fb(`deviceLocks/${e.id}`, 'DELETE').catch(()=>{});
       await fb(`exams/${e.id}`, 'DELETE').catch(()=>{});
       autoDeletedCount++;
     } else {
@@ -773,6 +774,7 @@ async function delEx(id){
   if(!confirm('هل تريد حذف هذا الاختبار ونتائجه نهائياً؟\n(ملاحظة: الأسئلة التي قمت بحفظها في بنك الأسئلة الشخصي ستبقى محفوظة ولن تُحذف)')) return;
   await fb(`attempts/${id}`,'DELETE');
   await fb(`attemptsMeta/${id}`,'DELETE').catch(()=>{});
+  await fb(`deviceLocks/${id}`, 'DELETE').catch(()=>{});
   await fb(`exams/${id}`,'DELETE');
   toast('تم حذف الاختبار (بنك الأسئلة الشخصي محفوظ بأمان)');
   dash();
@@ -914,7 +916,7 @@ async function builder(id){
         <select data-f="joinCutoff" style="margin-top:6px">${[[0,'بدون حد (أغلق الاختبار يدوياً)'],[5,'5 دقائق من فتح الاختبار'],[10,'10 دقائق من فتح الاختبار'],[15,'15 دقيقة من فتح الاختبار'],[20,'20 دقيقة من فتح الاختبار'],[30,'30 دقيقة من فتح الاختبار'],[45,'45 دقيقة من فتح الاختبار'],[60,'ساعة من فتح الاختبار']].map(o=>`<option value="${o[0]}" ${(+M.joinCutoff||0)===o[0]?'selected':''}>${o[1]}</option>`).join('')}</select>
         <div class="mut" style="font-size:12.5px;margin-top:6px">بعد انقضاء هذه المدة من لحظة (🔓 فتح الاختبار) يُمنع أي طالب لم يسبق له الدخول من البدء. أما من دخل قبلها فيستطيع إكمال اختباره أو العودة إليه بشكل طبيعي.</div>
       </div>
-      <div class="row" style="margin-top:14px">${[['shuffleQ','ترتيب عشوائي للأسئلة'],['shuffleO','ترتيب عشوائي للخيارات'],['allowBack','السماح بالرجوع للأسئلة السابقة'],['showScore','إظهار الدرجة وشهادة الاجتياز للطالب']].map(c=>`<label class="row" style="margin:0;cursor:pointer"><input type="checkbox" style="width:auto;margin:0" data-f="${c[0]}" ${M[c[0]]?'checked':''}> ${c[1]}</label>`).join('')}</div>
+      <div class="row" style="margin-top:14px">${[['shuffleQ','ترتيب عشوائي للأسئلة'],['shuffleO','ترتيب عشوائي للخيارات'],['allowBack','السماح بالرجوع للأسئلة السابقة'],['showScore','إظهار الدرجة وشهادة الاجتياز للطالب'],['oneEntry','🔐 دخول مرة واحدة لكل جهاز: يمنع الطالب من الدخول مجدداً بتغيير الرقم الجامعي بعد مخالفة أو خروج']].map(c=>`<label class="row" style="margin:0;cursor:pointer"><input type="checkbox" style="width:auto;margin:0" data-f="${c[0]}" ${M[c[0]]?'checked':''}> ${c[1]}</label>`).join('')}</div>
       
       <!-- خيارات مكافحة الغش بالهاتف الثاني والذكاء الاصطناعي (اختياري بيد المعلم) -->
       <div class="sec-box">
@@ -1057,6 +1059,7 @@ async function live(id){
       ${ex.antiCam?` <span class="badge b-purp">📷 رصد الكاميرا مفعّل</span>`:''}
       ${ex.antiAudio?` <span class="badge b-purp">🎙️ رصد الصوت مفعّل</span>`:''}
       ${ex.joinCutoff>0?` <span class="badge b-warn">⏳ يُغلق الدخول للطلاب الجدد بعد ${ex.joinCutoff} دقيقة من الفتح</span>`:''}
+      ${ex.oneEntry?` <span class="badge b-purp">🔐 دخول مرة واحدة لكل جهاز</span>`:''}
       ${ex.open?`<div class="codebox">${ex.code}</div>
       <div class="qrbox"><div id="qr"></div></div>
       <div style="max-width:500px;margin:14px auto 6px;background:var(--card2);border:1px solid var(--bd);border-radius:12px;padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:8px">
@@ -1209,7 +1212,7 @@ async function results(id){
         <td><span class="badge ${gi.cls}">${gi.grade}</span></td>
         <td><span class="badge ${a.status==='locked'?'b-bad':gi.cls}">${a.status==='locked'?'مقفل (مخالفة)':gi.status}</span></td>
         <td><span style="color:#15803d;font-weight:700">✔ ${okQ}</span> | <span style="color:#b91c1c;font-weight:700">✖ ${badQ}</span></td>
-        <td class="row"><button class="btn sm" data-v="${i}">تفاصيل</button>${a.status==='locked'?`<button class="btn ok sm" data-u="${a.id}">السماح بالعودة</button>`:a.status==='active'?`<button class="btn warn sm" data-u="${a.id}" data-act="1">فك ربط الجهاز</button>`:''}</td>
+        <td class="row"><button class="btn sm" data-v="${i}">تفاصيل</button>${a.status==='locked'?`<button class="btn ok sm" data-u="${a.id}">السماح بالعودة</button>`:a.status==='active'?`<button class="btn warn sm" data-u="${a.id}" data-act="1">فك ربط الجهاز</button>`:''}${ex.oneEntry && a.status!=='submitted' ? `<button class="btn bad sm" data-rs="${a.id}">🧹 إعادة تعيين الدخول</button>` : ''}</td>
       </tr>`;
     }).join('')}</table>`:'<p class="mut">لم يتقدم أي طالب للاختبار بعد.</p>'}
     </div>
@@ -1232,6 +1235,15 @@ async function results(id){
       await fb(`attempts/${id}/${d.u}`,'PATCH',{status:'active',locked:false,uid:null});
       await fb(`attemptsMeta/${id}/${d.u}`,'PATCH',{status:'active',uid:null}).catch(()=>{});
       toast('تم فك القفل / ربط الجهاز');results(id);
+    }
+    if(d.rs){
+      const a0 = atts.find(x => x.id === d.rs);
+      if(!confirm(`إعادة تعيين دخول الطالب "${a0?.name || ''}"؟\nسيُحذف سجل محاولته (بإجاباته) وقفل جهازه ليتمكن من الدخول من جديد. استخدمه لمن أخطأ في رقمه الجامعي أو لتغيير الجهاز. هل تريد المتابعة؟`)) return;
+      if(a0?.uid) await fb(`deviceLocks/${id}/${a0.uid}`, 'DELETE').catch(()=>{});
+      await fb(`attempts/${id}/${d.rs}`, 'DELETE');
+      await fb(`attemptsMeta/${id}/${d.rs}`, 'DELETE').catch(()=>{});
+      toast('تمت إعادة التعيين، يستطيع الطالب الدخول من جديد');
+      results(id);
     }
     if(d.v!==undefined){
       const a=atts[+d.v], m=document.createElement('div'); m.className='modal';
@@ -1486,6 +1498,7 @@ async function rootDeleteTeacher(tid, tName){
     await fb(`exams/${e.id}`, 'DELETE').catch(()=>{});
     await fb(`attempts/${e.id}`, 'DELETE').catch(()=>{});
     await fb(`attemptsMeta/${e.id}`, 'DELETE').catch(()=>{});
+    await fb(`deviceLocks/${e.id}`, 'DELETE').catch(()=>{});
   }
   await fb(`qbank/${tid}`, 'DELETE').catch(()=>{});
   await fb(`teachers/${tid}`, 'DELETE').catch(()=>{});
@@ -1525,6 +1538,7 @@ async function rootDelExam(eid){
   await fb(`exams/${eid}`, 'DELETE');
   await fb(`attempts/${eid}`, 'DELETE');
   await fb(`attemptsMeta/${eid}`, 'DELETE').catch(()=>{});
+  await fb(`deviceLocks/${eid}`, 'DELETE').catch(()=>{});
   toast('تم حذف الاختبار');
   rootPanel();
 }
@@ -1593,6 +1607,22 @@ function sJoin(pc=''){
           return toast(String(geoErr));
         }
       }
+      // دخول مرة واحدة لكل جهاز: منع إنشاء محاولة جديدة برقم جامعي مختلف من نفس الجهاز/المتصفح
+      const onceOn = !!ex.oneEntry && auth.currentUser.uid !== ex.owner;
+      const onceAid = attKey(sid);
+      if(onceOn){
+        let mk = null; try{ mk = await fb(`deviceLocks/${ex.id}/${auth.currentUser.uid}`); }catch{}
+        let lsAid = null; try{ lsAid = localStorage.getItem('itqan_once_' + ex.id); }catch{}
+        let onceBlocked = !!(mk && mk.sid !== onceAid);
+        if(!onceBlocked && lsAid && lsAid !== onceAid){
+          // إن حذف المعلم المحاولة الأولى (إعادة تعيين) تُمسح العلامة المحلية ويُسمح بالدخول
+          let oldAtt = true; try{ oldAtt = await fb(`attempts/${ex.id}/${lsAid}`); }catch{ oldAtt = true; }
+          if(oldAtt) onceBlocked = true; else { try{ localStorage.removeItem('itqan_once_' + ex.id); }catch{} }
+        }
+        if(onceBlocked){
+          return toast('⛔ هذا الجهاز دخل هذا الاختبار من قبل، ولا يُسمح بالدخول مرة أخرى من نفس الجهاز. راجع معلمك.');
+        }
+      }
       // تجهيز الكاميرا والميكروفون إذا فعّلهما المعلم قبل بدء الاختبار
       let preCamStream = null, preAudioStream = null;
       if(ex.antiCam){
@@ -1630,6 +1660,10 @@ function sJoin(pc=''){
         att.sessionToken = sessionToken;
         await fb(`attempts/${ex.id}/${att.id}`, 'PATCH', {sessionToken, uid:auth.currentUser.uid});
         fb(`attemptsMeta/${ex.id}/${att.id}`, 'PATCH', {uid:auth.currentUser.uid}).catch(()=>{});
+      }
+      if(onceOn){
+        try{ localStorage.setItem('itqan_once_' + ex.id, att.id); }catch{}
+        fb(`deviceLocks/${ex.id}/${auth.currentUser.uid}`, 'PUT', {sid:att.id, t:Date.now()}).catch(()=>{});
       }
       startExam(ex, att, preCamStream, preAudioStream);
     }catch(e){stopProctoringMedia();toast(e.message)}
