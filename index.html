@@ -806,6 +806,20 @@ async function builder(id){
       {enableHighAccuracy:true, timeout:10000, maximumAge:0}
     );
   };
+  // يفصل خلايا الصف إلى: اسم (الخلايا النصية) + رقم جامعي = رقم المسلسل (الرقم الأقصر) + كود إضافي (الرقم الأطول)
+  const splitStudentCells = (cells) => {
+    const isNum = c => /^[\d٠-٩]+$/.test(c);
+    const nums = cells.filter(isNum);
+    const texts = cells.filter(c => !isNum(c));
+    if(!nums.length) return {sid: cells[0], name: cells.slice(1).join(' '), serial: ''};
+    let sid = nums[0], serial = '';
+    if(nums.length >= 2){
+      const byLen = [...nums].sort((a,b) => a.length - b.length);
+      sid = byLen[0];
+      serial = nums.find((n, i) => i !== nums.indexOf(sid)) || byLen[1];
+    }
+    return {sid, name: texts.join(' '), serial};
+  };
   const parseStudentFile = async (file) => {
     try{
       const ext = file.name.split('.').pop().toLowerCase();
@@ -821,8 +835,7 @@ async function builder(id){
           if(!cells.length) return;
           if(idx === 0 && /اسم|الرقم|جلوس|كود|name|id/i.test(cells.join(' '))) return;
           if(cells.length >= 2){
-            const isFirstNum = /^[\d٠-٩]+$/.test(cells[0]);
-            extracted.push({sid: isFirstNum ? cells[0] : cells[1], name: isFirstNum ? cells[1] : cells[0]});
+            extracted.push(splitStudentCells(cells));
           } else {
             extracted.push({sid: cells[0], name: ''});
           }
@@ -835,8 +848,7 @@ async function builder(id){
           if(idx === 0 && /اسم|الرقم|جلوس|كود|name|id/i.test(line)) return;
           const parts = line.split(/[\t,\-|،]+/).map(p=>p.trim()).filter(Boolean);
           if(parts.length >= 2){
-            const isFirstNum = /^[\d٠-٩]+$/.test(parts[0]);
-            extracted.push({sid: isFirstNum ? parts[0] : parts[1], name: isFirstNum ? parts[1] : parts[0]});
+            extracted.push(splitStudentCells(parts));
           } else {
             const numMatch = line.match(/[\d٠-٩]{2,}/);
             if(numMatch) extracted.push({sid: numMatch[0], name: line.replace(numMatch[0],'').trim()});
@@ -880,8 +892,7 @@ async function builder(id){
           if(idx === 0 && /اسم|الرقم|جلوس|كود|name|id/i.test(line)) return;
           const parts = line.split(/[\t,\-|،]+/).map(p=>p.trim()).filter(Boolean);
           if(parts.length >= 2){
-            const isFirstNum = /^[\d٠-٩]+$/.test(parts[0]);
-            extracted.push({sid: isFirstNum ? parts[0] : parts[1], name: isFirstNum ? parts[1] : parts[0]});
+            extracted.push(splitStudentCells(parts));
           } else {
             const numMatch = line.match(/[\d٠-٩]{2,}/);
             if(numMatch) extracted.push({sid: numMatch[0], name: line.replace(numMatch[0],'').trim()});
@@ -1013,13 +1024,13 @@ async function builder(id){
           🔒 تقييد الدخول بقائمة طلاب محددة (اختياري — يمنع دخول أي طالب غير مدرج بالكشف)
         </label>
         ${M.restrictStudents ? `<div style="margin-top:12px">
-          <p class="mut" style="font-size:13px;margin-bottom:8px">ارفع ملف <b>Excel (.xlsx / .csv)</b> أو <b>Word (.docx)</b> يحتوي على عمودين: (اسم الطالب) و(الرقم الجامعي / رقم الجلوس):</p>
+          <p class="mut" style="font-size:13px;margin-bottom:8px">ارفع ملف <b>Excel (.xlsx / .csv)</b> أو <b>Word (.docx)</b> أو <b>PDF (.pdf)</b> يحتوي على: (اسم الطالب) و(الرقم الجامعي / رقم الجلوس) واختيارياً (الرقم المسلسل):</p>
           <div class="row">
-            <label class="btn ok sm" style="margin:0;cursor:pointer">📂 اختيار ملف Excel أو Word<input type="file" id="wlFile" accept=".xlsx,.xls,.csv,.docx,.pdf" style="display:none"></label>
+            <label class="btn ok sm" style="margin:0;cursor:pointer">📂 اختيار ملف Excel أو Word أو PDF<input type="file" id="wlFile" accept=".xlsx,.xls,.csv,.docx,.pdf" style="display:none"></label>
             ${M.allowedList.length ? `<span class="badge b-ok">✔ تم تحميل ${M.allowedList.length} طالب</span> <button class="btn bad sm" id="clrWl">مسح القائمة</button>` : '<span class="badge b-warn">لم يتم رفع ملف طلاب بعد</span>'}
           </div>
           ${M.allowedList.length ? `<div style="max-height:140px;overflow:auto;margin-top:10px;background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:8px;font-size:12.5px">
-            ${M.allowedList.slice(0,30).map((s,idx)=>`<div style="padding:3px 6px;border-bottom:1px solid var(--bd)">${idx+1}. <b>${esc(s.name||'بدون اسم')}</b> — الرقم: <code>${esc(s.sid)}</code></div>`).join('')}
+            ${M.allowedList.slice(0,30).map((s,idx)=>`<div style="padding:3px 6px;border-bottom:1px solid var(--bd)">${idx+1}. <b>${esc(s.name||'بدون اسم')}</b> — الرقم الجامعي (المسلسل): <code>${esc(s.sid)}</code>${s.serial?` — الكود: <code>${esc(s.serial)}</code>`:''}</div>`).join('')}
             ${M.allowedList.length>30?`<div class="mut center" style="padding:4px">... و ${M.allowedList.length-30} طالب آخر</div>`:''}
           </div>` : ''}
         </div>` : ''}
