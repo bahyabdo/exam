@@ -2416,8 +2416,11 @@ function arm(){
     softStrike('إغلاق أو تحديث الصفحة');
   });
   window.addEventListener('beforeunload',e=>{if(S&&!S.done){e.preventDefault();e.returnValue=''}});
-  document.addEventListener('fullscreenchange',()=>{
-    if(S && !S.done && !S.locked && S.fsOk && !document.fullscreenElement){ examBlur(true); softStrike('الخروج من وضع ملء الشاشة (اضغط في أي مكان للعودة)'); }
+ document.addEventListener('fullscreenchange',()=>{
+    if(S && !S.done && !S.locked && S.fsOk && !document.fullscreenElement){ 
+      violation('الخروج من وضع ملء الشاشة الإجباري'); 
+    }
+  });
   });
   document.addEventListener('click',()=>{
     if(S && !S.done && !S.locked && S.fsOk && !document.fullscreenElement){ try{ document.documentElement.requestFullscreen?.().catch(()=>{}); }catch{} }
