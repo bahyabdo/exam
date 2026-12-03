@@ -223,6 +223,79 @@ function isSplitScreen(){
   try{ return (window.screen && window.innerWidth < window.screen.availWidth * 0.72); }catch{ return false; }
 }
 
+/* ============== أدوات جديدة: تشفير الرقم القومي، مطابقة الأسماء، الجدولة، تصدير Excel ============== */
+const isIOSDevice = () => /iPhone|iPod|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const normNid = s => String(s||'').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/\D/g,'');
+async function hashNid(nid, sid){
+  if(!(window.crypto && crypto.subtle)) throw new Error('المتصفح لا يدعم التشفير، افتح المنصة عبر رابط https');
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', enc.encode(normNid(nid)), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({name:'PBKDF2', hash:'SHA-256', salt:enc.encode('itqan-v1|' + normSid(sid)), iterations:20000}, key, 256);
+  return Array.from(new Uint8Array(bits), b => b.toString(16).padStart(2,'0')).join('');
+}
+const normAr = s => String(s||'').normalize('NFKC')
+  .replace(/[\u064B-\u065F\u0670\u0640]/g,'')
+  .replace(/[أإآٱ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه').replace(/ؤ/g,'و').replace(/ئ/g,'ي')
+  .replace(/[^\u0600-\u06FFa-zA-Z0-9\s]/g,' ').toLowerCase().replace(/\s+/g,' ').trim();
+const nameTokens = s => normAr(s).replace(/(^|\s)(عبد|ابو|ابي|ام|بن|ابن)\s+/g,'$1$2').split(' ').filter(Boolean);
+function lev(a, b){
+  const m = a.length, n = b.length;
+  if(!m) return n;
+  if(!n) return m;
+  let prev = Array.from({length:n+1}, (_, j) => j);
+  for(let i=1;i<=m;i++){
+    const cur = [i];
+    for(let j=1;j<=n;j++){
+      cur[j] = Math.min(prev[j]+1, cur[j-1]+1, prev[j-1] + (a[i-1]===b[j-1] ? 0 : 1));
+    }
+    prev = cur;
+  }
+  return prev[n];
+}
+const tokEq = (a, b) => a === b || (Math.min(a.length, b.length) >= 4 && lev(a, b) <= 1);
+function nameMatches(typed, listed){
+  const t = nameTokens(typed), l = nameTokens(listed);
+  if(!l.length) return true;
+  if(!t.length) return false;
+  const used = new Set();
+  let common = 0;
+  for(const w of t){
+    const i = l.findIndex((x, idx) => !used.has(idx) && tokEq(w, x));
+    if(i >= 0){ used.add(i); common++; }
+  }
+  const need = l.length === 1 ? 1 : Math.max(2, Math.ceil(l.length * 0.5));
+  return common >= Math.min(need, l.length);
+}
+function examGate(ex){
+  const n = Date.now();
+  const openAt = Number(ex.openAt) || 0, closeAt = Number(ex.closeAt) || 0, openedAt = Number(ex.openedAt) || 0;
+  const manual = !!ex.open;
+  if(!manual && ex.schedOff) return {ok:false, reason:'closed'};
+  if(closeAt && n >= closeAt && !(openedAt && openedAt > closeAt)) return {ok:false, reason:'after'};
+  if(manual) return {ok:true, since:openedAt};
+  if(openAt){
+    if(n < openAt) return {ok:false, reason:'before'};
+    return {ok:true, since:openAt};
+  }
+  return {ok:false, reason:'closed'};
+}
+const toLocalInput = ms => {
+  if(!ms) return '';
+  const d = new Date(Number(ms)), p = n => String(n).padStart(2,'0');
+  return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+const fmtDT = ms => ms ? new Date(Number(ms)).toLocaleString('ar-EG', {dateStyle:'medium', timeStyle:'short'}) : '';
+const safeFile = s => String(s||'').replace(/[\\/:*?"<>|]+/g,'_').trim().slice(0,60) || 'exam';
+function downloadXlsx(filename, sheetName, headers, rows){
+  if(typeof XLSX === 'undefined') return toast('تعذر تحميل مكتبة Excel، تحقق من الاتصال بالإنترنت');
+  const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+  ws['!cols'] = headers.map((h, i) => ({wch: Math.min(42, Math.max(String(h).length + 4, ...rows.map(r => String(r[i] ?? '').length + 2)))}));
+  const wb = XLSX.utils.book_new();
+  wb.Workbook = {Views:[{RTL:true}]};
+  XLSX.utils.book_append_sheet(wb, ws, String(sheetName).replace(/[\[\]:*?\/\\]/g,'').slice(0,31) || 'Sheet1');
+  XLSX.writeFile(wb, filename);
+}
+
 function headerHtml(activeTab='home'){
   const isDk = document.body.classList.contains('dark');
   const ann = sysCfg.announcement ? `<div class="announce-bar">📢 ${esc(sysCfg.announcement)}</div>` : '';
@@ -559,7 +632,7 @@ function tAuth(mode='login'){
 function exportExamHtml(ex){
   if(!confirm('هل تريد حفظ نسخة من هذا الاختبار على جهازك؟')) return;
   const cleanEx = {...ex};
-  delete cleanEx.owner; delete cleanEx.open; delete cleanEx.code; delete cleanEx.codeAt;
+  delete cleanEx.owner; delete cleanEx.open; delete cleanEx.code; delete cleanEx.codeAt; delete cleanEx.openAt; delete cleanEx.closeAt; delete cleanEx.schedOff; delete cleanEx.openedAt;
   const payload = btoa(unescape(encodeURIComponent(JSON.stringify(cleanEx))));
   const qPreview = (ex.questions||[]).map((q,i)=>`<div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:12px;padding:14px;margin:10px 0">
     <b>س${i+1} (${q.points} درجة): ${esc(q.text)}</b>
@@ -706,7 +779,7 @@ async function dash(){
   const renderDash = () => {
     const filtered = list.filter(e => {
       const matchText = !qFilter || e.title.toLowerCase().includes(qFilter);
-      const matchStatus = statusFilter==='all' || (statusFilter==='open'&&e.open) || (statusFilter==='closed'&&!e.open) || (statusFilter==='restricted'&&e.restrictStudents);
+      const matchStatus = statusFilter==='all' || (statusFilter==='open'&&examGate(e).ok) || (statusFilter==='closed'&&!examGate(e).ok) || (statusFilter==='restricted'&&e.restrictStudents);
       return matchText && matchStatus;
     });
     show(`<div class="card"><div class="row between">
@@ -727,7 +800,8 @@ async function dash(){
     <div id="exList">${filtered.length?filtered.map(e=>`<div class="card"><div class="row between">
       <div><h2 style="margin:0">${esc(e.title)}</h2>
         <div class="row" style="margin-top:8px">
-          <span class="badge ${e.open?'b-ok':'b-warn'}">${e.open?'🟢 الجلسة مفتوحة':'🔴 الجلسة مغلقة'}</span>
+          <span class="badge ${examGate(e).ok?'b-ok':'b-warn'}">${examGate(e).ok?'🟢 الجلسة مفتوحة':'🔴 الجلسة مغلقة'}</span>
+          ${e.openAt?`<span class="badge b-info">⏰ يفتح: ${fmtDT(e.openAt)}</span>`:''}${e.closeAt?`<span class="badge b-info">⏳ يغلق: ${fmtDT(e.closeAt)}</span>`:''}
           <span class="badge b-info">${(e.questions||[]).length} سؤال</span>
           <span class="badge b-purp">${e.duration} دقيقة</span>
           ${e.qTimer>0?`<span class="badge b-warn">⏱️ ${e.qTimer} ث/سؤال</span>`:''}
@@ -788,6 +862,9 @@ async function builder(id){
   M.questions = M.questions || [];
   M.allowedList = M.allowedList || [];
   M.joinCutoff = Number(M.joinCutoff) || 0;
+  M.openAt = Number(M.openAt) || 0;
+  M.closeAt = Number(M.closeAt) || 0;
+  const origOpenAt = M.openAt;
   M.geofence = M.geofence || {enabled:false, lat:null, lng:null, baseRadius:30, extraRadius:0};
   if(id) fb(`exams/${id}`, 'PATCH', {lastUsed:Date.now()}).catch(()=>{});
   const mk=t=>({id:rid(4),type:t,text:'',img:'',points:1,...(t==='mcq'?{options:['',''],correct:0}:t==='multi'?{options:['',''],correct:[]}:t==='tf'?{correct:0}:t==='short'?{correct:''}:{})});
@@ -808,17 +885,23 @@ async function builder(id){
   };
   // يفصل خلايا الصف إلى: اسم (الخلايا النصية) + رقم جامعي = رقم المسلسل (الرقم الأقصر) + كود إضافي (الرقم الأطول)
   const splitStudentCells = (cells) => {
-    const isNum = c => /^[\d٠-٩]+$/.test(c);
+    const isNum = c => /^[\d٠-٩۰-۹]+$/.test(c);
     const nums = cells.filter(isNum);
     const texts = cells.filter(c => !isNum(c));
-    if(!nums.length) return {sid: cells[0], name: cells.slice(1).join(' '), serial: ''};
-    let sid = nums[0], serial = '';
+    if(!nums.length) return {sid: cells[0], name: cells.slice(1).join(' '), serial: '', nid: ''};
+    let nid = '';
+    let rest = nums;
     if(nums.length >= 2){
-      const byLen = [...nums].sort((a,b) => a.length - b.length);
-      sid = byLen[0];
-      serial = nums.find((n, i) => i !== nums.indexOf(sid)) || byLen[1];
+      const idxN = nums.findIndex(n => normNid(n).length === 14);
+      if(idxN >= 0){ nid = normNid(nums[idxN]); rest = nums.filter((_, i) => i !== idxN); }
     }
-    return {sid, name: texts.join(' '), serial};
+    let sid = rest[0], serial = '';
+    if(rest.length >= 2){
+      const byLen = [...rest].sort((a,b) => a.length - b.length);
+      sid = byLen[0];
+      serial = byLen[1];
+    }
+    return {sid, name: texts.join(' '), serial, nid};
   };
   const parseStudentFile = async (file) => {
     try{
@@ -904,8 +987,14 @@ async function builder(id){
       }
       extracted = extracted.filter(x => x.sid || x.name);
       if(!extracted.length) return toast('لم يتم العثور على بيانات طلاب داخل الملف');
+      toast('🔐 جاري تشفير الأرقام القومية وتجهيز الكشف، انتظر لحظات...');
+      let noNid = 0;
+      for(const it of extracted){
+        if(it.nid && it.sid){ it.nh = await hashNid(it.nid, it.sid); } else { noNid++; }
+        delete it.nid;
+      }
       M.allowedList = extracted;
-      toast(`تم استيراد ${extracted.length} طالب بنجاح!`);
+      toast(`تم استيراد ${extracted.length} طالب بنجاح!` + (noNid ? ` ⚠️ ${noNid} طالب بدون رقم قومي صالح (14 رقماً) — لن يُطلب منهم الرقم القومي` : ' ✔ تم تشفير الأرقام القومية'));
       draw();
     }catch(err){ toast('خطأ في قراءة الملف: ' + err.message); }
   };
@@ -973,6 +1062,14 @@ async function builder(id){
         <select data-f="joinCutoff" style="margin-top:6px">${[[0,'بدون حد (أغلق الاختبار يدوياً)'],[5,'5 دقائق من فتح الاختبار'],[10,'10 دقائق من فتح الاختبار'],[15,'15 دقيقة من فتح الاختبار'],[20,'20 دقيقة من فتح الاختبار'],[30,'30 دقيقة من فتح الاختبار'],[45,'45 دقيقة من فتح الاختبار'],[60,'ساعة من فتح الاختبار']].map(o=>`<option value="${o[0]}" ${(+M.joinCutoff||0)===o[0]?'selected':''}>${o[1]}</option>`).join('')}</select>
         <div class="mut" style="font-size:12.5px;margin-top:6px">بعد انقضاء هذه المدة من لحظة (🔓 فتح الاختبار) يُمنع أي طالب لم يسبق له الدخول من البدء. أما من دخل قبلها فيستطيع إكمال اختباره أو العودة إليه بشكل طبيعي.</div>
       </div>
+      <div style="margin-top:12px;background:var(--card2);border:1px solid var(--bd);border-radius:12px;padding:12px 14px">
+        <label style="margin:0">⏰ جدولة الاختبار (اختياري) — فتح وإغلاق تلقائي:</label>
+        <div class="grid2" style="margin-top:6px">
+          <div><label>وقت الفتح التلقائي</label><input type="datetime-local" id="openAtIn" value="${toLocalInput(M.openAt)}"></div>
+          <div><label>وقت إغلاق الدخول التلقائي</label><input type="datetime-local" id="closeAtIn" value="${toLocalInput(M.closeAt)}"></div>
+        </div>
+        <div class="mut" style="font-size:12.5px;margin-top:6px">يُفتح الاختبار تلقائياً عند وقت الفتح دون أن تفتح لوحتك، ويُمنع دخول الطلاب الجدد بعد وقت الإغلاق (ومن بدأ قبله يكمل وقته). عند الجدولة يُولَّد كود دخول ثابت يظهر لك في صفحة الاختبار. اترك الحقلين فارغين لإلغاء الجدولة.</div>
+      </div>
       <div class="row" style="margin-top:14px">${[['shuffleQ','ترتيب عشوائي للأسئلة'],['shuffleO','ترتيب عشوائي للخيارات'],['allowBack','السماح بالرجوع للأسئلة السابقة'],['showScore','إظهار الدرجة وشهادة الاجتياز للطالب'],['oneEntry','🔐 دخول مرة واحدة لكل جهاز: يمنع الطالب من الدخول مجدداً بتغيير الرقم الجامعي بعد مخالفة أو خروج']].map(c=>`<label class="row" style="margin:0;cursor:pointer"><input type="checkbox" style="width:auto;margin:0" data-f="${c[0]}" ${M[c[0]]?'checked':''}> ${c[1]}</label>`).join('')}</div>
       
       <!-- خيارات مكافحة الغش بالهاتف الثاني والذكاء الاصطناعي (اختياري بيد المعلم) -->
@@ -1024,13 +1121,13 @@ async function builder(id){
           🔒 تقييد الدخول بقائمة طلاب محددة (اختياري — يمنع دخول أي طالب غير مدرج بالكشف)
         </label>
         ${M.restrictStudents ? `<div style="margin-top:12px">
-          <p class="mut" style="font-size:13px;margin-bottom:8px">ارفع ملف <b>Excel (.xlsx / .csv)</b> أو <b>Word (.docx)</b> أو <b>PDF (.pdf)</b> يحتوي على: (اسم الطالب) و(الرقم الجامعي / رقم الجلوس) واختيارياً (الرقم المسلسل):</p>
+          <p class="mut" style="font-size:13px;margin-bottom:8px">ارفع ملف <b>Excel (.xlsx / .csv)</b> أو <b>Word (.docx)</b> أو <b>PDF (.pdf)</b> يحتوي على: (اسم الطالب) و(الرقم الجامعي / رقم الجلوس) و(الرقم القومي المكوّن من 14 رقماً) واختيارياً (الرقم المسلسل):</p>
           <div class="row">
             <label class="btn ok sm" style="margin:0;cursor:pointer">📂 اختيار ملف Excel أو Word أو PDF<input type="file" id="wlFile" accept=".xlsx,.xls,.csv,.docx,.pdf" style="display:none"></label>
             ${M.allowedList.length ? `<span class="badge b-ok">✔ تم تحميل ${M.allowedList.length} طالب</span> <button class="btn bad sm" id="clrWl">مسح القائمة</button>` : '<span class="badge b-warn">لم يتم رفع ملف طلاب بعد</span>'}
           </div>
           ${M.allowedList.length ? `<div style="max-height:140px;overflow:auto;margin-top:10px;background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:8px;font-size:12.5px">
-            ${M.allowedList.slice(0,30).map((s,idx)=>`<div style="padding:3px 6px;border-bottom:1px solid var(--bd)">${idx+1}. <b>${esc(s.name||'بدون اسم')}</b> — الرقم الجامعي (المسلسل): <code>${esc(s.sid)}</code>${s.serial?` — الكود: <code>${esc(s.serial)}</code>`:''}</div>`).join('')}
+            ${M.allowedList.slice(0,30).map((s,idx)=>`<div style="padding:3px 6px;border-bottom:1px solid var(--bd)">${idx+1}. <b>${esc(s.name||'بدون اسم')}</b> — الرقم الجامعي (المسلسل): <code>${esc(s.sid)}</code>${s.serial?` — الكود: <code>${esc(s.serial)}</code>`:''}${s.nh?' — 🔐 رقم قومي ✔':' — ⚠️ بلا رقم قومي'}</div>`).join('')}
             ${M.allowedList.length>30?`<div class="mut center" style="padding:4px">... و ${M.allowedList.length-30} طالب آخر</div>`:''}
           </div>` : ''}
         </div>` : ''}
@@ -1045,6 +1142,9 @@ async function builder(id){
     
     $('#bk').onclick=dash;
     $('#opBank').onclick=openBankModal;
+    const onSched = (k) => e => { M[k] = e.target.value ? new Date(e.target.value).getTime() : 0; };
+    $('#openAtIn').onchange = onSched('openAt'); $('#openAtIn').oninput = onSched('openAt');
+    $('#closeAtIn').onchange = onSched('closeAt'); $('#closeAtIn').oninput = onSched('closeAt');
     $('#geoToggle').onchange = e => {
       M.geofence.enabled = e.target.checked;
       if(M.geofence.enabled && !M.geofence.lat) captureTeacherLocation();
@@ -1064,9 +1164,12 @@ async function builder(id){
         if(!M.questions.length) throw new Error('أضف سؤالاً واحداً على الأقل');
         if(M.restrictStudents && !M.allowedList.length) throw new Error('فعّلت خيار تقييد الدخول، يرجى رفع ملف Excel أو Word بأسماء وأرقام الطلاب أولاً');
         if(M.geofence.enabled && (!M.geofence.lat || !M.geofence.lng)) throw new Error('فعّلت تحديد الموقع الجغرافي، يرجى الضغط على زر (التقاط موقع القاعة الحالي تلقائياً) قبل الحفظ');
+        if(M.openAt && M.closeAt && M.closeAt <= M.openAt) throw new Error('وقت الإغلاق يجب أن يكون بعد وقت الفتح');
         const eid = id || rid(6);
         const now = Date.now();
         const data = {...M, id:eid, owner:M.owner||curT.id, open:M.open||false, created:M.created||now, lastUsed:now};
+        if((M.openAt || M.closeAt) && !data.code) data.code = String(10000000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 90000000));
+        if(M.openAt !== origOpenAt) data.schedOff = false;
         await fb(`exams/${eid}`, 'PUT', data);
         toast('تم حفظ الاختبار بنجاح — ننصحك بعمل تصدير HTML لحفظ نسخة احتياطية على جهازك');
         dash();
@@ -1104,45 +1207,47 @@ async function live(id){
   const rot = async(isNewOpen=false) => {
     const code = String(10000000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 90000000));
     const openStamp = isNewOpen ? {openedAt:Date.now()} : {};
-    await fb(`exams/${id}`, 'PATCH', {code, open:true, codeAt:Date.now(), lastUsed:Date.now(), ...openStamp});
-    ex.code = code; ex.open = true; if(isNewOpen) ex.openedAt = openStamp.openedAt; draw();
+    await fb(`exams/${id}`, 'PATCH', {code, open:true, schedOff:false, codeAt:Date.now(), lastUsed:Date.now(), ...openStamp});
+    ex.code = code; ex.open = true; ex.schedOff = false; if(isNewOpen) ex.openedAt = openStamp.openedAt; draw();
   };
   const draw = () => {
+    const on = examGate(ex).ok;
     const u = `${location.origin}${location.pathname}?c=${ex.code||''}`;
     show(`<div class="row between" style="margin-bottom:12px"><h1>📡 الاختبار: ${esc(ex.title)}</h1><div class="row"><button class="btn" onclick="results('${id}')">📊 النتائج</button><button class="btn" id="bk">→ رجوع</button></div></div>
-    <div class="card center"><span class="badge ${ex.open?'b-ok':'b-bad'}">${ex.open?'الاختبار مفتوح للطلاب الآن':'الاختبار مغلق'}</span>
+    <div class="card center"><span class="badge ${on?'b-ok':'b-bad'}">${on?'الاختبار مفتوح للطلاب الآن':'الاختبار مغلق'}</span>
       ${ex.restrictStudents?` <span class="badge b-purp">🔒 الدخول مقيّد بالكشف (${(ex.allowedList||[]).length} طالب)</span>`:''}
       ${ex.geofence?.enabled?` <span class="badge b-info">📍 نطاق القاعة: ${(ex.geofence.baseRadius||30)+(ex.geofence.extraRadius||0)} متر</span>`:''}
       ${ex.antiCam?` <span class="badge b-purp">📷 رصد الكاميرا مفعّل</span>`:''}
       ${ex.antiAudio?` <span class="badge b-purp">🎙️ رصد الصوت مفعّل</span>`:''}
       ${ex.joinCutoff>0?` <span class="badge b-warn">⏳ يُغلق الدخول للطلاب الجدد بعد ${ex.joinCutoff} دقيقة من الفتح</span>`:''}
       ${ex.oneEntry?` <span class="badge b-purp">🔐 دخول مرة واحدة لكل جهاز</span>`:''}
-      ${ex.open?`<div class="codebox">${ex.code}</div>
+      ${ex.openAt?` <span class="badge b-info">⏰ يفتح تلقائياً: ${fmtDT(ex.openAt)}</span>`:''}${ex.closeAt?` <span class="badge b-info">⏳ يُغلق الدخول: ${fmtDT(ex.closeAt)}</span>`:''}
+      ${on?`<div class="codebox">${ex.code}</div>
       <div class="qrbox"><div id="qr"></div></div>
       <div style="max-width:500px;margin:14px auto 6px;background:var(--card2);border:1px solid var(--bd);border-radius:12px;padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:8px">
         <span dir="ltr" style="font-size:13.5px;font-weight:800;color:#0ea5e9;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(u)}</span>
         <button class="btn pri sm" onclick="navigator.clipboard?.writeText('${esc(u)}');toast('تم نسخ رابط الدخول المباشر!')">📋 نسخ الرابط</button>
       </div>
-      <p class="mut" style="margin-top:6px">كود الدخول والرابط يتغيران تلقائياً لمنع مشاركتهما خارج القاعة</p>${ex.rotate>0?'<div class="bar" style="max-width:340px;margin:12px auto"><div id="rb"></div></div>':''}`:'<p class="mut" style="margin:20px">اضغط "فتح الاختبار" لتوليد كود الدخول ورمز QR والرابط المباشر</p>'}
+      <p class="mut" style="margin-top:6px">كود الدخول والرابط يتغيران تلقائياً لمنع مشاركتهما خارج القاعة</p>${(ex.open&&ex.rotate>0)?'<div class="bar" style="max-width:340px;margin:12px auto"><div id="rb"></div></div>':''}`:('<p class="mut" style="margin:20px">اضغط "فتح الاختبار" لتوليد كود الدخول ورمز QR والرابط المباشر</p>' + ((ex.openAt&&ex.code) ? `<p class="mut">كود الجدولة الثابت لهذا الاختبار: <b dir="ltr">${ex.code}</b></p>` : ''))}
       <div class="row" style="justify-content:center;margin-top:16px">
-        <button class="btn ${ex.open?'bad':'ok'}" id="tg">${ex.open?'🔒 إغلاق الدخول':'🔓 فتح الاختبار'}</button>
-        ${ex.open?'<button class="btn pri" id="nw">🔄 توليد كود ورابط جديد فوراً</button>':''}
+        <button class="btn ${on?'bad':'ok'}" id="tg">${on?'🔒 إغلاق الدخول':'🔓 فتح الاختبار'}</button>
+        ${on?'<button class="btn pri" id="nw">🔄 توليد كود ورابط جديد فوراً</button>':''}
       </div></div>
     <div class="card"><h2>👥 الطلاب الحاضرون في الجلسة (<span id="cnt">0</span>)</h2><div class="table-wrap" id="st"></div></div>`, 'teacher');
     $('#bk').onclick=dash;
     $('#tg').onclick=async()=>{
-      if(ex.open){ await fb(`exams/${id}`,'PATCH',{open:false}); ex.open=false; clearLoops(); draw(); }
+      if(examGate(ex).ok){ await fb(`exams/${id}`,'PATCH',{open:false, schedOff:true}); ex.open=false; ex.schedOff=true; clearLoops(); draw(); }
       else { await rot(true); startTimers(); }
     };
     if($('#nw')) $('#nw').onclick=()=>rot();
-    if(ex.open && $('#qr')) new QRCode($('#qr'),{text:u,width:165,height:165});
+    if(on && $('#qr')) new QRCode($('#qr'),{text:u,width:165,height:165});
   };
   const poll = async() => {
     if(document.hidden) return;
     const metaObj = await fb(`attemptsMeta/${id}`);
     const atts = Object.values(metaObj || await fb(`attempts/${id}`) || {});
     if($('#cnt')) $('#cnt').textContent = atts.length;
-    if($('#st')) $('#st').innerHTML = atts.length ? `<table><tr><th>الطالب</th><th>الرقم الجامعي</th><th>الحالة</th><th>الدرجة</th></tr>${atts.map(a=>`<tr><td><b>${esc(a.name)}</b></td><td>${esc(a.sid)}</td><td><span class="badge ${a.status==='submitted'?'b-ok':a.status==='locked'?'b-bad':'b-info'}">${a.status==='submitted'?'تم التسليم':a.status==='locked'?`مقفل (${esc(a.lastViolation||'مخالفة')})`:'يؤدي الاختبار'}</span></td><td>${a.score??'-'} / ${a.total}</td></tr>`).join('')}</table>` : '<p class="mut">بانتظار دخول الطلاب...</p>';
+    if($('#st')) $('#st').innerHTML = atts.length ? `<table><tr><th>الطالب</th><th>الرقم الجامعي</th><th>الحالة</th><th>الدرجة</th></tr>${atts.map(a=>`<tr><td><b>${esc(a.name)}</b>${a.ios?' <span class="badge b-warn">📱 iPhone</span>':''}${a.warns?` <span class="badge b-warn">⚠️ ${a.warns}</span>`:''}</td><td>${esc(a.sid)}</td><td><span class="badge ${a.status==='submitted'?'b-ok':a.status==='locked'?'b-bad':'b-info'}">${a.status==='submitted'?'تم التسليم':a.status==='locked'?`مقفل (${esc(a.lastViolation||'مخالفة')})`:'يؤدي الاختبار'}</span></td><td>${a.score??'-'} / ${a.total}</td></tr>`).join('')}</table>` : '<p class="mut">بانتظار دخول الطلاب...</p>';
   };
   const startTimers = () => {
     clearLoops();
@@ -1204,7 +1309,7 @@ async function results(id){
   });
   const hardQuestions = qStats.filter(q => count > 0 && q.ratio < 60).sort((a,b) => a.ratio - b.ratio);
   const maxBar = Math.max(...Object.values(freq), 1);
-  show(`<div class="row between" style="margin-bottom:12px"><h1>📊 تحليل النتائج والنتائج: ${esc(ex.title)}</h1><div class="row"><button class="btn ok" id="csv">⬇ تصدير Excel/CSV</button><button class="btn" id="bk">→ رجوع</button></div></div>
+  show(`<div class="row between" style="margin-bottom:12px"><h1>📊 تحليل النتائج والنتائج: ${esc(ex.title)}</h1><div class="row"><button class="btn ok" id="xPass">✅ الناجحون (Excel)</button><button class="btn warn" id="xViol">🚫 المخالفون (Excel)</button><button class="btn pri" id="xAll">📋 كل الطلاب (Excel)</button><button class="btn" id="csv">⬇ CSV</button><button class="btn bad" id="delRes">🗑️ حذف النتائج</button><button class="btn" id="bk">→ رجوع</button></div></div>
   <div class="grid4" style="margin-bottom:16px">
     <div class="stat-box"><div class="mut">المتوسط الحسابي</div><div class="stat-val">${mean} / ${totalPts}</div><div class="mut">نقطة</div></div>
     <div class="stat-box"><div class="mut">الوسيط (Median)</div><div class="stat-val">${median} / ${totalPts}</div><div class="mut">نقطة</div></div>
@@ -1251,7 +1356,7 @@ async function results(id){
   </div>
   ${ex.restrictStudents ? `<div class="card">
     <h2>🚫 كشف الطلاب الغائبين عن الاختبار (${absentees.length} طالب)</h2>
-    ${absentees.length ? `<div class="row" style="gap:8px">${absentees.map(ab=>`<span class="badge b-warn">${esc(ab.name||'طالب')} (${esc(ab.sid)})</span>`).join('')}</div>` : '<p class="mut">حضر جميع الطلاب المدرجين في الكشف بنسبة 100%!</p>'}
+    ${absentees.length ? `<button class="btn ok" id="xAbs">📗 تصدير كشف الغائبين (Excel) — ${absentees.length} طالب</button>` : '<p class="mut">حضر جميع الطلاب المدرجين في الكشف بنسبة 100%!</p>'}
   </div>` : ''}
   <div class="card">
     <h2>📋 كشف درجات وتقديرات الطلاب</h2>
@@ -1275,6 +1380,47 @@ async function results(id){
     </div>
   </div>`, 'teacher');
   $('#bk').onclick=dash;
+  const gradeRow = a => {
+    const gi = getGradeInfo(a.score||0, a.total||totalPts);
+    let okQ = 0, badQ = 0;
+    qs.forEach(q => { const g = a.graded?.[q.id]; if(g !== undefined){ g >= q.points ? okQ++ : badQ++; } });
+    return {gi, okQ, badQ};
+  };
+  const X_HEAD = ['م','اسم الطالب','الرقم الجامعي','الدرجة','الدرجة الكلية','النسبة %','التقدير','الحالة','أسئلة صائبة','أسئلة خاطئة','سبب المخالفة'];
+  const xRows = list => list.map((a, i) => {
+    const {gi, okQ, badQ} = gradeRow(a);
+    return [i+1, a.name || '', String(a.sid ?? ''), a.score ?? 0, a.total ?? totalPts, gi.pct, gi.grade, a.status==='locked' ? 'مقفل (مخالفة)' : a.status==='submitted' ? gi.status : 'لم يسلّم', okQ, badQ, a.lastViolation || ''];
+  });
+  const byScore = list => [...list].sort((a,b) => Number(b.score??0) - Number(a.score??0));
+  const fname = tag => `Itqan_${safeFile(ex.title)}_${tag}.xlsx`;
+  $('#xPass').onclick = () => {
+    const list = byScore(submittedAtts.filter(a => getGradeInfo(a.score||0, a.total||totalPts).status === 'ناجح'));
+    if(!list.length) return toast('لا يوجد طلاب ناجحون حتى الآن');
+    downloadXlsx(fname('الناجحون'), 'الناجحون', X_HEAD, xRows(list));
+  };
+  $('#xViol').onclick = () => {
+    const list = atts.filter(a => a.status === 'locked');
+    if(!list.length) return toast('لا يوجد طلاب مخالفون');
+    downloadXlsx(fname('المخالفون'), 'المخالفون', X_HEAD, xRows(list));
+  };
+  $('#xAll').onclick = () => {
+    if(!atts.length) return toast('لا توجد نتائج لتصديرها');
+    downloadXlsx(fname('كل_الطلاب'), 'كل الطلاب', X_HEAD, xRows(byScore(atts)));
+  };
+  if($('#xAbs')) $('#xAbs').onclick = () => downloadXlsx(fname('الغائبون'), 'الغائبون', ['م','اسم الطالب','الرقم الجامعي','الرقم المسلسل'], absentees.map((s, i) => [i+1, s.name || '', String(s.sid || ''), String(s.serial || '')]));
+  $('#delRes').onclick = async () => {
+    if(!atts.length) return toast('لا توجد نتائج لحذفها');
+    if(!confirm(`⚠️ سيتم حذف جميع نتائج هذا الاختبار (${atts.length} محاولة) نهائياً ولا يمكن التراجع.\nنصيحة: صدّر النتائج إلى Excel أولاً. هل تريد المتابعة؟`)) return;
+    const typed = prompt('للتأكيد النهائي اكتب كلمة: حذف');
+    if((typed || '').trim() !== 'حذف') return toast('تم إلغاء الحذف');
+    try{
+      await fb(`attempts/${id}`, 'DELETE');
+      await fb(`attemptsMeta/${id}`, 'DELETE').catch(()=>{});
+      await fb(`deviceLocks/${id}`, 'DELETE').catch(()=>{});
+      toast('🗑️ تم حذف جميع نتائج الاختبار');
+      results(id);
+    }catch(e){ toast('تعذر الحذف: ' + e.message); }
+  };
   $('#csv').onclick=()=>{
     const rows=[['الاسم','الرقم الجامعي','الدرجة','الدرجة الكلية','النسبة %','التقدير','الحالة','أسئلة صائبة','أسئلة خاطئة','المخالفة'],...atts.map(a=>{
       const gi = getGradeInfo(a.score||0, a.total||totalPts);
@@ -1289,8 +1435,8 @@ async function results(id){
     const d=e.target.dataset;
     if(d.u){
       if(d.act && !confirm('فك ربط الجهاز يسمح للطالب بمتابعة اختباره من جهاز أو متصفح آخر. استخدمه فقط إذا تعذّر دخول الطالب. هل تريد المتابعة؟')) return;
-      await fb(`attempts/${id}/${d.u}`,'PATCH',{status:'active',locked:false,uid:null});
-      await fb(`attemptsMeta/${id}/${d.u}`,'PATCH',{status:'active',uid:null}).catch(()=>{});
+      await fb(`attempts/${id}/${d.u}`,'PATCH',{status:'active',locked:false,uid:null,warns:0});
+      await fb(`attemptsMeta/${id}/${d.u}`,'PATCH',{status:'active',uid:null,warns:0}).catch(()=>{});
       toast('تم فك القفل / ربط الجهاز');results(id);
     }
     if(d.rs){
@@ -1411,7 +1557,7 @@ async function rootPanel(onlyInactive=false){
   <div class="grid4" style="margin-bottom:16px">
     <div class="stat-box"><div class="mut">إجمالي المعلمين</div><div class="stat-val">${teachersList.length}</div><div class="mut">حساب مسجل</div></div>
     <div class="stat-box"><div class="mut">الحسابات الخاملة (+60 يوم)</div><div class="stat-val" style="background:linear-gradient(90deg,#ef4444,#f59e0b);-webkit-background-clip:text;-webkit-text-fill-color:transparent">${idleTeachers.length}</div><div class="mut">مرشحة للتنظيف</div></div>
-    <div class="stat-box"><div class="mut">إجمالي الاختبارات</div><div class="stat-val">${examsList.length}</div><div class="mut">مفتوحة الآن: ${examsList.filter(e=>e.open).length}</div></div>
+    <div class="stat-box"><div class="mut">إجمالي الاختبارات</div><div class="stat-val">${examsList.length}</div><div class="mut">مفتوحة الآن: ${examsList.filter(e=>examGate(e).ok).length}</div></div>
     <div class="stat-box"><div class="mut">إجمالي محاولات الطلاب</div><div class="stat-val">${totalAttempts}</div><div class="mut">مختبر مسجل</div></div>
   </div>
   <div class="card" style="border:2px dashed #f59e0b">
@@ -1473,10 +1619,10 @@ async function rootPanel(onlyInactive=false){
             <td><b>${esc(e.title)}</b></td>
             <td>${esc(owner?.name || 'غير معروف')}</td>
             <td><span style="font-size:12.5px">${fmtDate(e.lastUsed || e.created)}</span></td>
-            <td><span class="badge ${e.open?'b-ok':'b-warn'}">${e.open?'🟢 مفتوح':'مغلق'}</span></td>
+            <td><span class="badge ${examGate(e).ok?'b-ok':'b-warn'}">${examGate(e).ok?'🟢 مفتوح':'مغلق'}</span></td>
             <td>${attCnt} طالب</td>
             <td class="row">
-              ${e.open ? `<button class="btn warn sm" onclick="rootForceClose('${e.id}')">🛑 إغلاق طوارئ</button>` : ''}
+              ${examGate(e).ok ? `<button class="btn warn sm" onclick="rootForceClose('${e.id}')">🛑 إغلاق طوارئ</button>` : ''}
               <button class="btn sm" onclick="results('${e.id}')">📊 النتائج</button>
               <button class="btn bad sm" onclick="rootDelExam('${e.id}')">🗑️ حذف</button>
             </td>
@@ -1534,7 +1680,7 @@ async function rootLoginAs(tid){
 async function rootForceClose(eid){
   if(!realIsRoot()) return;
   if(!confirm('هل تريد إغلاق هذه الاختبار فوراً ومنع دخول أي طالب جديد؟')) return;
-  await fb(`exams/${eid}`, 'PATCH', {open: false});
+  await fb(`exams/${eid}`, 'PATCH', {open: false, schedOff: true});
   toast('🛑 تم إغلاق الاختبار فوراً');
   rootPanel();
 }
@@ -1626,33 +1772,49 @@ function sJoin(pc=''){
     <label>كود الدخول (8 أرقام)</label><input id="cd" dir="ltr" maxlength="8" style="font-size:24px;text-align:center;letter-spacing:.2em;font-weight:800" value="${esc(pc)}">
     <label>اسم الطالب الثلاثي</label><input id="nm" placeholder="اكتب اسمك الكامل">
     <label>الرقم الجامعي / رقم الجلوس</label><input id="si" dir="ltr" placeholder="2026001">
+    <label>الرقم القومي (14 رقماً) — مطلوب في الاختبارات المقيّدة بكشف</label><input id="ni" dir="ltr" inputmode="numeric" maxlength="14" placeholder="29901011234567" autocomplete="off">
     <button class="btn pri" id="st" style="width:100%;margin-top:16px;padding:13px">🚀 بدء الاختبار الآن</button></div></div>`, 'student');
   $('#st').onclick=async()=>{
     try{
-      const code=$('#cd').value.trim(), name=$('#nm').value.trim(), sid=$('#si').value.trim();
+      const code=$('#cd').value.trim(), name=$('#nm').value.trim(), sid=$('#si').value.trim(), nidIn=$('#ni').value.trim();
       if(!code||!name||!sid) return toast('أكمل جميع البيانات أولاً');
       if(!auth.currentUser){
         try{ await auth.signInAnonymously(); }
         catch(authErr){ return toast('تعذر تهيئة جلسة الدخول، تحقق من الاتصال وأعد المحاولة. إن تكرر الأمر راجع معلمك.'); }
       }
       const all = await fb(`exams?${qEq('code', code)}`) || {};
-      const ex = Object.values(all).find(x => x && x.open && String(x.code) === code);
+      const cands = Object.values(all).filter(x => x && String(x.code) === code);
+      const ex = cands.find(x => examGate(x).ok) || cands[0];
       if(!ex) return toast('كود الدخول غير صحيح أو انتهت صلاحيته');
-      if(Number(ex.joinCutoff) > 0 && ex.openedAt && Date.now() > Number(ex.openedAt) + Number(ex.joinCutoff) * 60000){
+      const gate = examGate(ex);
+      if(!gate.ok){
+        if(gate.reason === 'before') return toast(`⏰ لم يحن موعد هذا الاختبار بعد. موعد الفتح: ${fmtDT(ex.openAt)}`);
+        if(gate.reason === 'after'){
+          let prevAtt0 = null;
+          try{ prevAtt0 = await fb(`attempts/${ex.id}/${attKey(sid)}`); }catch{}
+          if(!prevAtt0 || prevAtt0.status !== 'active') return toast('⛔ انتهى موعد الدخول لهذا الاختبار.');
+        } else return toast('كود الدخول غير صحيح أو انتهت صلاحيته');
+      }
+      if(Number(ex.joinCutoff) > 0 && gate.since && Date.now() > Number(gate.since) + Number(ex.joinCutoff) * 60000){
         let prevAtt = null;
         try{ prevAtt = await fb(`attempts/${ex.id}/${attKey(sid)}`); }catch{ prevAtt = true; }
         if(!prevAtt) return toast(`⛔ انتهت مهلة الدخول لهذا الاختبار (${ex.joinCutoff} دقيقة من بدايته). لا يمكن للطلاب الجدد الدخول الآن، راجع معلمك.`);
       }
       if(ex.restrictStudents && Array.isArray(ex.allowedList) && ex.allowedList.length > 0){
         const sNorm = normSid(sid);
-        const nNorm = name.trim().replace(/\s+/g,' ');
-        const found = ex.allowedList.find(item => {
-          const itemSid = normSid(item.sid);
-          const itemName = String(item.name||'').trim().replace(/\s+/g,' ');
-          return (itemSid && itemSid === sNorm) || (itemName && itemName === nNorm && !itemSid);
-        });
-        if(!found){
-          return toast('⛔ عذراً، اسمك أو رقمك غير مدرج في قائمة الطلاب المسموح لهم بدخول هذا الاختبار. راجع معلمك.');
+        let wlItem = ex.allowedList.find(item => item.sid && normSid(item.sid) === sNorm) || null;
+        if(!wlItem) wlItem = ex.allowedList.find(item => !item.sid && item.name && nameMatches(name, item.name)) || null;
+        if(!wlItem){
+          return toast('⛔ عذراً، رقمك الجامعي غير مدرج في قائمة الطلاب المسموح لهم بدخول هذا الاختبار. راجع معلمك.');
+        }
+        if(wlItem.nh){
+          const nidNorm = normNid(nidIn);
+          if(nidNorm.length !== 14) return toast('⛔ أدخل الرقم القومي المكوّن من 14 رقماً.');
+          const hh = await hashNid(nidNorm, sid);
+          if(hh !== wlItem.nh) return toast('⛔ بيانات الدخول غير مطابقة للكشف. تأكد من الرقم الجامعي والرقم القومي.');
+        }
+        if(wlItem.name && !nameMatches(name, wlItem.name)){
+          return toast('⛔ الاسم المكتوب لا يطابق الاسم المسجل في الكشف. اكتب اسمك كما هو في كشف الجامعة (يكفي اسمان على الأقل).');
         }
       }
       // التحقق من الموقع الجغرافي للقاعة إذا كان المعلم قد فعّله
@@ -1702,7 +1864,11 @@ function sJoin(pc=''){
       let att;
       try{ att = await fb(`attempts/${ex.id}/${attKey(sid)}`); }
       catch{ stopProctoringMedia(); return toast('⛔ هذه المحاولة مرتبطة بجهاز أو متصفح آخر. اطلب من معلمك الضغط على (فك ربط الجهاز) ثم أعد الدخول.'); }
-      if(att && att.status === 'submitted'){ stopProctoringMedia(); return toast('لقد قمت بتسليم هذا الاختبار مسبقاً'); }
+      if(att && att.status === 'submitted'){
+        stopProctoringMedia();
+        if(ex.showScore){ S = {ex, att, done:true, locked:false}; return end('submitted', att.score ?? 0, att.total); }
+        return toast('لقد قمت بتسليم هذا الاختبار مسبقاً');
+      }
       if(att && att.status === 'locked'){ stopProctoringMedia(); return toast('تم قفل اختبارك بسبب مخالفة، راجع المعلم'); }
       const sessionToken = rid(10);
       if(!att){
@@ -1710,9 +1876,9 @@ function sJoin(pc=''){
         const order = qs.map(q=>({id:q.id, opts:(q.type==='mcq'||q.type==='multi')?(ex.shuffleO?shuffle(q.options.map((_,i)=>i)):q.options.map((_,i)=>i)):null}));
         const total = ex.questions.reduce((s,q)=>s+(+q.points||1),0);
         const aid = attKey(sid);
-        att = {id:aid, examId:ex.id, name, sid, status:'active', startedAt:Date.now(), answers:{}, total, order, sessionToken, uid:auth.currentUser.uid};
+        att = {id:aid, examId:ex.id, name, sid, status:'active', startedAt:Date.now(), answers:{}, total, order, sessionToken, uid:auth.currentUser.uid, ios:isIOSDevice()};
         await fb(`attempts/${ex.id}/${aid}`, 'PUT', att);
-        fb(`attemptsMeta/${ex.id}/${aid}`, 'PUT', {id:aid, name, sid, status:'active', total, uid:auth.currentUser.uid}).catch(()=>{});
+        fb(`attemptsMeta/${ex.id}/${aid}`, 'PUT', {id:aid, name, sid, status:'active', total, uid:auth.currentUser.uid, ios:isIOSDevice()}).catch(()=>{});
       } else {
         att.sessionToken = sessionToken;
         await fb(`attempts/${ex.id}/${att.id}`, 'PATCH', {sessionToken, uid:auth.currentUser.uid});
@@ -1731,8 +1897,9 @@ function startExam(ex, att, camStream=null, audioStream=null){
   if(camStream && !activeMediaStreams.includes(camStream)) activeMediaStreams.push(camStream);
   if(audioStream && !activeMediaStreams.includes(audioStream)) activeMediaStreams.push(audioStream);
   const qMap = Object.fromEntries(ex.questions.map(q=>[q.id,q]));
-  S = {ex, att, idx:0, ans:{...(att.answers||{})}, done:false, locked:false, fsOk:false, qLeft: ex.qTimer||0, audioWarnings:0, noFaceCount:0};
+  S = {ex, att, idx:0, ans:{...(att.answers||{})}, done:false, locked:false, fsOk:false, qLeft: ex.qTimer||0, audioWarnings:0, noFaceCount:0, strikes:Number(att.warns)||0, maxStrikes:isIOSDevice()?2:3};
   document.documentElement.requestFullscreen?.().then(()=>S.fsOk=true).catch(()=>{});
+  if(isIOSDevice() && !document.documentElement.requestFullscreen) toast('📱 جهاز iPhone لا يدعم وضع ملء الشاشة. لا تغادر هذه الصفحة إطلاقاً؛ عدد التحذيرات المسموح لك أقل (2).');
   arm();
   // علامة مائية متحركة تحمل اسم الطالب ورقمه والوقت لفضح أي تصوير خارجي
   const wm=document.createElement('div');wm.id='wm';
@@ -1750,8 +1917,12 @@ function startExam(ex, att, camStream=null, audioStream=null){
     vid.srcObject = camStream;
     (async()=>{
       try{
-        const objModel = (typeof cocoSsd !== 'undefined') ? await cocoSsd.load() : null;
-        const faceModel = (typeof blazeface !== 'undefined') ? await blazeface.load() : null;
+        await new Promise(r => setTimeout(r, Math.random() * 4000));
+        const loadRetry = async (loader) => { for(let t = 0; t < 3; t++){ try{ return await loader(); }catch(e){ await new Promise(r => setTimeout(r, 1500 + Math.random() * 2500)); } } return null; };
+        try{ if(typeof tf !== 'undefined') await tf.ready(); }catch{}
+        const objModel = (typeof cocoSsd !== 'undefined') ? await loadRetry(() => cocoSsd.load()) : null;
+        const faceModel = (typeof blazeface !== 'undefined') ? await loadRetry(() => blazeface.load()) : null;
+        if((!objModel || !faceModel) && $('#camStat')){ $('#camStat').textContent = '📷 مراقبة مخففة'; $('#camStat').style.color = '#d97706'; }
         let coverStrikes = 0;
         let missingFaceTicks = 0;
         let multiFaceTicks = 0;
@@ -1826,7 +1997,7 @@ function startExam(ex, att, camStream=null, audioStream=null){
               if(!faces || faces.length === 0){
                 missingFaceTicks++;
                 multiFaceTicks = 0;
-                if(missingFaceTicks >= 4){
+                if(missingFaceTicks >= 6){
                   missingFaceTicks = 0;
                   registerCamStrike('اختفاء الوجه من أمام الكاميرا');
                 }
@@ -1988,7 +2159,8 @@ function startExam(ex, att, camStream=null, audioStream=null){
       console.warn('تعذر تشغيل مراقبة الميكروفون:', e);
     }
   }
-  // 3. التحقق الدوري من قفل الجلسة الواحدة + البقاء داخل النطاق الجغرافي أثناء الاختبار
+  // 3. التحقق الدوري من قفل الجلسة الواحدة + البقاء داخل النطاق الجغرافي (بتحذيرات لا بقفل فوري)
+  let geoFails = 0;
   loops.push(setInterval(async()=>{
     if(!S||S.done||S.locked) return;
     try{
@@ -1996,11 +2168,17 @@ function startExam(ex, att, camStream=null, audioStream=null){
       if(curTok && curTok !== att.sessionToken){
         return violation('محاولة فتح نفس الاختبار من هاتف أو جهاز آخر');
       }
-      if(ex.geofence && ex.geofence.enabled){
-        await checkStudentGeofence(ex.geofence).catch(()=>violation('مغادرة النطاق الجغرافي لقاعة الاختبار'));
+    }catch{ return; }
+    if(ex.geofence && ex.geofence.enabled){
+      try{ await checkStudentGeofence(ex.geofence); geoFails = 0; }
+      catch(g){
+        if(String(g).startsWith('⛔')){
+          geoFails++;
+          if(geoFails >= 2){ geoFails = 0; softStrike('الابتعاد عن النطاق الجغرافي لقاعة الاختبار'); }
+        }
       }
-    }catch{}
-  }, 25000));
+    }
+  }, 40000));
 
   const goQ = (newIdx) => {
     sync();
@@ -2023,6 +2201,7 @@ function startExam(ex, att, camStream=null, audioStream=null){
       <div class="row between">
         <div><b>${esc(ex.title)}</b><div class="mut">${esc(att.name)} (${esc(att.sid)})</div></div>
         <div class="row">
+          ${S.strikes>0?`<span class="badge b-bad" id="warnBadge">⚠️ تحذيرات: ${S.strikes}/${S.maxStrikes}</span>`:''}
           ${ex.qTimer>0?`<span class="badge b-warn" id="qtm" style="font-size:14px">⏱️ السؤال: ${S.qLeft}ث</span>`:''}
           <div class="timer-ring" id="tmRing" style="background:conic-gradient(#4f46e5 100%, var(--bd) 0%)"><span id="tm">--:--</span></div>
         </div>
@@ -2069,7 +2248,7 @@ function startExam(ex, att, camStream=null, audioStream=null){
     }
     if(left <= 0 && !S.done) submit();
   };
-  render(); tick(); loops.push(setInterval(tick,1000));
+  S.rerender = render; render(); tick(); loops.push(setInterval(tick,1000));
 }
 async function submit(){
   if(!S||S.done)return; S.done=true; clearLoops();
@@ -2141,69 +2320,128 @@ async function violation(reason){
   fb(`attemptsMeta/${S.ex.id}/${S.att.id}`, 'PATCH', {status:'locked', lastViolation:reason}).catch(()=>{});
   end('locked');
 }
+function examBlur(on){ app.style.filter = on ? 'blur(28px)' : 'none'; }
+function softStrike(reason){
+  if(!S||S.done||S.locked||Date.now()<S.armAt) return;
+  const now = Date.now();
+  if(now - (S.lastStrikeAt||0) < 4000) return;
+  S.lastStrikeAt = now;
+  S.strikes = (S.strikes||0) + 1;
+  const max = S.maxStrikes || 3;
+  if(S.strikes >= max) return violation(`تكرار المخالفات (${max} تحذيرات) — آخرها: ${reason}`);
+  const cur = S;
+  (async()=>{
+    let token = '';
+    try{ if(auth.currentUser) token = await auth.currentUser.getIdToken(); }catch{}
+    try{ fetch(`${FIREBASE_URL}/attempts/${cur.ex.id}/${cur.att.id}.json${token ? `?auth=${token}` : ''}`, {method:'PATCH', body:JSON.stringify({warns:cur.strikes}), keepalive:true, headers:{'Content-Type':'application/json'}}); }catch{}
+    fb(`attemptsMeta/${cur.ex.id}/${cur.att.id}`, 'PATCH', {warns:cur.strikes}).catch(()=>{});
+    fb(`attempts/${cur.ex.id}/${cur.att.id}/violations`, 'POST', {t:now, r:'تحذير: ' + reason}).catch(()=>{});
+  })();
+  toast(`⚠️ تحذير ${S.strikes}/${max}: ${reason} — عند ${max} تحذيرات سيُقفل الاختبار تلقائياً!`);
+  try{ S.rerender && S.rerender(); }catch{}
+}
 function arm(){
-  const V=r=>violation(r);
-  const blurOn=()=>{if(S&&!S.done)app.style.filter='blur(28px)'};
-  S.armAt=Date.now()+2000;
-  let initW=window.innerWidth,initH=window.innerHeight;
+  S.armAt = Date.now() + 2000;
+  S.initW = window.innerWidth; S.initH = window.innerHeight;
+  S.initPortrait = window.innerHeight >= window.innerWidth;
+  S.interacted = false; S.episodeStruck = false; S.hiddenAt = 0; S.edgeStart = null;
+  let lostTicks = 0;
   loops.push(setInterval(()=>{
-    if(!S||S.done||S.locked||Date.now()<S.armAt)return;
-    if(document.hidden || !document.hasFocus()){
-      blurOn();
-      V('فتح تطبيق عائم أو فقدان التركيز أثناء الاختبار');
+    if(!S||S.done||S.locked||Date.now()<S.armAt) return;
+    const lost = document.hidden || (S.interacted && !document.hasFocus());
+    if(lost){
+      lostTicks++;
+      examBlur(true);
+      if(lostTicks >= 3 && !S.episodeStruck){ S.episodeStruck = true; softStrike('فقدان التركيز أو فتح تطبيق/نافذة أخرى أثناء الاختبار'); }
+    }else{
+      lostTicks = 0; S.episodeStruck = false;
+      examBlur(false);
     }
-  },400));
-  window.addEventListener('blur',()=>{
-    if(!S||S.done||S.locked||Date.now()<S.armAt)return;
-    blurOn();
-    V('التفاعل مع نافذة عائمة أو تطبيق خارجي');
-  });
+  },500));
+  if(window.__itqanArmed) return;
+  window.__itqanArmed = true;
+  const markUse = () => { if(S) S.interacted = true; };
+  document.addEventListener('pointerdown', markUse, true);
   document.addEventListener('visibilitychange',()=>{
-    if(document.hidden){blurOn();V('ترك الصفحة / تبديل التطبيق')}
-  });
-  window.addEventListener('resize',()=>{
-    if(S&&!S.done&&Date.now()>S.armAt&&(isSplitScreen()||Math.abs(window.innerWidth-initW)>90||Math.abs(window.innerHeight-initH)>110)){
-      blurOn();V('محاولة تقسيم الشاشة أو تصغير النافذة');
+    if(!S||S.done||S.locked) return;
+    if(document.hidden){ S.hiddenAt = Date.now(); examBlur(true); }
+    else if(S.hiddenAt){
+      const dur = Date.now() - S.hiddenAt; S.hiddenAt = 0;
+      if(dur > 1500 && !S.episodeStruck) softStrike('ترك الصفحة أو تبديل التطبيق');
+      S.episodeStruck = false;
     }
+  });
+  let rzT = null;
+  window.addEventListener('resize',()=>{
+    if(!S||S.done||S.locked||Date.now()<S.armAt) return;
+    clearTimeout(rzT);
+    rzT = setTimeout(()=>{
+      if(!S||S.done||S.locked) return;
+      const tag = document.activeElement && document.activeElement.tagName;
+      if(tag==='TEXTAREA'||tag==='INPUT') return;
+      const portrait = window.innerHeight >= window.innerWidth;
+      if(portrait !== S.initPortrait){ S.initW = window.innerWidth; S.initH = window.innerHeight; S.initPortrait = portrait; return; }
+      const shrunkW = S.initW - window.innerWidth > 90;
+      const shrunkH = (S.initH - window.innerHeight) / S.initH > 0.30;
+      const split = !!document.fullscreenElement && isSplitScreen();
+      if(window.innerWidth > S.initW) S.initW = window.innerWidth;
+      if(window.innerHeight > S.initH) S.initH = window.innerHeight;
+      if(shrunkW || shrunkH || split){
+        examBlur(true);
+        softStrike('محاولة تقسيم الشاشة أو تصغير النافذة');
+        S.initW = window.innerWidth; S.initH = window.innerHeight;
+      }
+    }, 900);
   });
   document.addEventListener('touchstart',e=>{
-    if(!S||S.done||Date.now()<S.armAt)return;
-    if(e.touches && e.touches.length>=3){
-      blurOn();
-      return V('محاولة تصوير الشاشة بإيماءة اللمس');
-    }
-    const t = e.touches[0];
-    if(t && (t.clientX < 14 || t.clientX > window.innerWidth - 14)){
-      blurOn();
-      return V('محاولة سحب الشريط الجانبي لفتح نافذة عائمة');
-    }
+    if(!S||S.done||Date.now()<S.armAt) return;
+    S.interacted = true;
+    if(e.touches && e.touches.length>=3){ examBlur(true); return softStrike('محاولة تصوير الشاشة بإيماءة اللمس'); }
+    const t = e.touches && e.touches[0];
+    S.edgeStart = (t && (t.clientX < 12 || t.clientX > window.innerWidth - 12)) ? {x:t.clientX} : null;
   },{passive:true});
-  window.addEventListener('pagehide',()=>V('إغلاق أو تحديث الصفحة'));
+  document.addEventListener('touchmove',e=>{
+    if(!S||S.done||S.locked||!S.edgeStart) return;
+    const t = e.touches && e.touches[0];
+    if(!t) return;
+    if(Math.abs(t.clientX - S.edgeStart.x) > 60){ S.edgeStart = null; examBlur(true); softStrike('محاولة سحب الشريط الجانبي لفتح نافذة عائمة'); }
+  },{passive:true});
+  window.addEventListener('pagehide',()=>{
+    if(!S||S.done||S.locked) return;
+    S.episodeStruck = true;
+    softStrike('إغلاق أو تحديث الصفحة');
+  });
   window.addEventListener('beforeunload',e=>{if(S&&!S.done){e.preventDefault();e.returnValue=''}});
   document.addEventListener('fullscreenchange',()=>{
-    if(S.fsOk&&!document.fullscreenElement){blurOn();V('الخروج من وضع ملء الشاشة')}
+    if(S && !S.done && !S.locked && S.fsOk && !document.fullscreenElement){ examBlur(true); softStrike('الخروج من وضع ملء الشاشة (اضغط في أي مكان للعودة)'); }
   });
-['contextmenu','copy','cut','paste','dragstart','selectstart'].forEach(ev=>document.addEventListener(ev,e=>{
-  if(S&&!S.done){ e.preventDefault(); try{window.getSelection()?.removeAllRanges();}catch{} }
-}));
-document.addEventListener('selectionchange',()=>{
-  if(S&&!S.done&&document.activeElement?.tagName!=='TEXTAREA'&&document.activeElement?.tagName!=='INPUT'){
-    try{window.getSelection()?.removeAllRanges();}catch{}
-  }
-});
+  document.addEventListener('click',()=>{
+    if(S && !S.done && !S.locked && S.fsOk && !document.fullscreenElement){ try{ document.documentElement.requestFullscreen?.().catch(()=>{}); }catch{} }
+  }, true);
+  ['contextmenu','copy','cut','paste','dragstart','selectstart'].forEach(ev=>document.addEventListener(ev,e=>{
+    if(S&&!S.done){ e.preventDefault(); try{window.getSelection()?.removeAllRanges();}catch{} }
+  }));
+  document.addEventListener('selectionchange',()=>{
+    if(S&&!S.done&&document.activeElement?.tagName!=='TEXTAREA'&&document.activeElement?.tagName!=='INPUT'){
+      try{window.getSelection()?.removeAllRanges();}catch{}
+    }
+  });
   document.addEventListener('keyup',e=>{
-    if(e.key==='PrintScreen'||e.keyCode===44){blurOn();try{navigator.clipboard.writeText('')}catch{}V('محاولة تصوير الشاشة')}
+    if(!S||S.done) return;
+    if(e.key==='PrintScreen'||e.keyCode===44){ examBlur(true); try{navigator.clipboard.writeText('')}catch{} violation('محاولة تصوير الشاشة'); }
   });
   document.addEventListener('keydown',e=>{
-    if(!S||S.done)return;const k=e.key.toLowerCase();
-    if(e.key==='PrintScreen'||e.keyCode===44||e.metaKey||e.key==='Meta'||e.key==='OS'){
-      blurOn();try{navigator.clipboard.writeText('')}catch{}e.preventDefault();return V('محاولة تصوير الشاشة أو فتح قائمة النظام');
-    }
-    if(e.key==='F12'||((e.ctrlKey||e.metaKey)&&e.shiftKey&&['i','j','c','s'].includes(k))||((e.ctrlKey||e.metaKey)&&['c','v','x','p','s','u','a','f'].includes(k))||(e.altKey&&k==='tab')){
-      blurOn();e.preventDefault();V('محاولة استخدام اختصار محظور');
-    }
+    if(!S||S.done) return;
+    S.interacted = true;
+    const k = (e.key||'').toLowerCase();
+    if(e.key==='PrintScreen'||e.keyCode===44){ examBlur(true); try{navigator.clipboard.writeText('')}catch{} e.preventDefault(); return violation('محاولة تصوير الشاشة'); }
+    const ctl = e.ctrlKey || e.metaKey;
+    if(e.key==='F12' || (ctl && e.shiftKey && ['i','j','c'].includes(k)) || (ctl && k==='u')){ examBlur(true); e.preventDefault(); return violation('محاولة فتح أدوات المطوّر'); }
+    if(e.key==='Meta'||e.key==='OS'){ e.preventDefault(); return softStrike('الضغط على مفتاح النظام (Windows/Command)'); }
+    if((ctl && ['c','v','x','p','s','a','f'].includes(k)) || (e.altKey && k==='tab')){ e.preventDefault(); softStrike('محاولة استخدام اختصار محظور'); }
   });
 }
+
 (async()=>{
   try{
     const cfg = await fb('sysConfig');
