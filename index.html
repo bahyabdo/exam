@@ -2421,7 +2421,7 @@ function arm(){
       violation('الخروج من وضع ملء الشاشة الإجباري'); 
     }
   });
-  });
+ 
   document.addEventListener('click',()=>{
     if(S && !S.done && !S.locked && S.fsOk && !document.fullscreenElement){ try{ document.documentElement.requestFullscreen?.().catch(()=>{}); }catch{} }
   }, true);
