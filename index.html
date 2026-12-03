@@ -352,7 +352,7 @@ async function fb(path, method='GET', body=null){
   if(token) params.push(`auth=${token}`);
   const url = `${FIREBASE_URL}/${base}.json${params.length ? '?' + params.join('&') : ''}`;
 const opt = {method, headers:{'Content-Type':'application/json'}};
-const opt = {method, headers:{'Content-Type':'application/json', ...(acToken ? {'X-Firebase-AppCheck': acToken} : {})}};
+
   if(body !== null) opt.body = JSON.stringify(body);
   const r = await fetch(url, opt);
   if(!r.ok) throw new Error('تعذر الاتصال بقاعدة البيانات أو صلاحية مرفوضة');
