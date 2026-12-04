@@ -298,6 +298,49 @@ function downloadXlsx(filename, sheetName, headers, rows){
   XLSX.writeFile(wb, filename);
 }
 
+/* بصمة "دخول مرة واحدة": تُحفظ في 3 أماكن (localStorage + IndexedDB + Cookie) ليصعب مسحها بالخطأ أو عمداً */
+const onceKey = id => 'itqan_once_' + id;
+function idbOpen(){
+  return new Promise((res, rej) => {
+    try{
+      const r = indexedDB.open('itqan_once', 1);
+      r.onupgradeneeded = () => { try{ r.result.createObjectStore('k'); }catch{} };
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    }catch(e){ rej(e); }
+  });
+}
+async function onceGet(id){
+  const out = [];
+  try{ const v = localStorage.getItem(onceKey(id)); if(v) out.push(v); }catch{}
+  try{ const m = document.cookie.match(new RegExp('(?:^|; )' + onceKey(id) + '=([^;]*)')); if(m && m[1]) out.push(decodeURIComponent(m[1])); }catch{}
+  try{
+    const db = await idbOpen();
+    const v = await new Promise(res => { try{ const q = db.transaction('k').objectStore('k').get(onceKey(id)); q.onsuccess = () => res(q.result); q.onerror = () => res(null); }catch{ res(null); } });
+    if(v) out.push(v);
+    db.close();
+  }catch{}
+  return out;
+}
+async function onceSet(id, aid){
+  try{ localStorage.setItem(onceKey(id), aid); }catch{}
+  try{ document.cookie = onceKey(id) + '=' + encodeURIComponent(aid) + '; max-age=15552000; path=/; SameSite=Lax'; }catch{}
+  try{
+    const db = await idbOpen();
+    await new Promise(res => { try{ const tx = db.transaction('k', 'readwrite'); tx.objectStore('k').put(aid, onceKey(id)); tx.oncomplete = () => res(); tx.onerror = () => res(); tx.onabort = () => res(); }catch{ res(); } });
+    db.close();
+  }catch{}
+}
+async function onceDel(id){
+  try{ localStorage.removeItem(onceKey(id)); }catch{}
+  try{ document.cookie = onceKey(id) + '=; max-age=0; path=/; SameSite=Lax'; }catch{}
+  try{
+    const db = await idbOpen();
+    await new Promise(res => { try{ const tx = db.transaction('k', 'readwrite'); tx.objectStore('k').delete(onceKey(id)); tx.oncomplete = () => res(); tx.onerror = () => res(); tx.onabort = () => res(); }catch{ res(); } });
+    db.close();
+  }catch{}
+}
+
 function headerHtml(activeTab='home'){
   const isDk = document.body.classList.contains('dark');
   const ann = sysCfg.announcement ? `<div class="announce-bar">📢 ${esc(sysCfg.announcement)}</div>` : '';
@@ -359,7 +402,7 @@ const opt = {method, headers:{'Content-Type':'application/json'}};
   return r.json();
 }
 let loops = [], S = null;
-const clearLoops = () => { loops.forEach(clearInterval); loops=[]; stopProctoringMedia(); };
+const clearLoops = () => { loops.forEach(clearInterval); loops=[]; stopProctoringMedia(); try{ if(window.__wl){ const lk = window.__wl; window.__wl = null; lk.release(); } }catch{} };
 const saveT = t => { teacher = t; impTeacher = null; t ? localStorage.setItem('itqan_teacher', JSON.stringify(t)) : localStorage.removeItem('itqan_teacher'); };
 function exitImpersonate(goRoot=false){
   impTeacher = null;
@@ -1480,6 +1523,102 @@ async function loadAttemptsShallow(){
   }
   return out;
 }
+/* ============== إدارة الحسابات المجهولة (للروت فقط) ============== */
+let gAdmTok = null, gAdmTokAt = 0, anonCache = [];
+const ANON_ACTIVE_MS = 2 * 60 * 60 * 1000;
+async function anonToken(){
+  if(gAdmTok && Date.now() - gAdmTokAt < 45 * 60 * 1000) return gAdmTok;
+  const u = auth.currentUser;
+  if(!u || u.isAnonymous || String(u.email||'').toLowerCase() !== ROOT_EMAIL) throw new Error('سجّل الدخول بحساب Google الخاص بالروت أولاً');
+  const provider = new firebase.auth.GoogleAuthProvider();
+  provider.addScope('https://www.googleapis.com/auth/cloud-platform');
+  provider.setCustomParameters({login_hint: ROOT_EMAIL});
+  const res = await u.reauthenticateWithPopup(provider);
+  const tok = res && res.credential && res.credential.accessToken;
+  if(!tok) throw new Error('لم تمنح Google صلاحية الوصول');
+  gAdmTok = tok; gAdmTokAt = Date.now();
+  return tok;
+}
+async function anonApi(path, opt={}){
+  const tok = await anonToken();
+  const r = await fetch(`https://identitytoolkit.googleapis.com/v1/projects/${firebaseConfig.projectId}/${path}`, {...opt, headers:{'Authorization':'Bearer ' + tok, 'Content-Type':'application/json', 'X-Goog-User-Project': firebaseConfig.projectId}});
+  if(!r.ok){
+    let m = ''; try{ const j = await r.json(); m = (j.error && j.error.message) || ''; }catch{}
+    if(r.status === 401) gAdmTok = null;
+    throw new Error(`رفضت Google الطلب (${r.status}) ${m}`);
+  }
+  return r.json();
+}
+async function anonLoad(){
+  if(!realIsRoot()) return;
+  const box = $('#anonBox'); if(!box) return;
+  box.innerHTML = '<p class="mut center">⏳ جاري جلب الحسابات من Google...</p>';
+  try{
+    const tObj = (await fb('teachers?shallow=true')) || {};
+    let all = [], pageTok = '';
+    do{
+      const j = await anonApi(`accounts:batchGet?maxResults=1000${pageTok ? '&nextPageToken=' + encodeURIComponent(pageTok) : ''}`);
+      all = all.concat(j.users || []);
+      pageTok = j.nextPageToken || '';
+    }while(pageTok && all.length < 50000);
+    const me = auth.currentUser ? auth.currentUser.uid : '';
+    anonCache = all
+      .filter(u => !(u.providerUserInfo && u.providerUserInfo.length) && !u.email && !u.phoneNumber && !u.passwordHash && !tObj[u.localId] && u.localId !== me)
+      .map(u => ({id:u.localId, created:Number(u.createdAt)||0, last:Number(u.lastLoginAt)||0}))
+      .sort((a, b) => b.last - a.last);
+    anonDraw(all.length);
+  }catch(e){
+    box.innerHTML = `<p class="center" style="color:#dc2626;font-weight:700">⚠️ ${esc(e.message || e)}</p><p class="mut center" style="font-size:13px">إن كان السبب إلغاء نافذة Google أو رفض الصلاحية فأعد المحاولة، أو احذف الحسابات يدوياً من Firebase Console ← Authentication ← Users.</p>`;
+  }
+}
+function anonDraw(total){
+  const box = $('#anonBox'); if(!box) return;
+  const now = Date.now();
+  const act = anonCache.filter(u => now - u.last < ANON_ACTIVE_MS).length;
+  const rows = anonCache.slice(0, 300);
+  box.innerHTML = `
+    <div class="row" style="gap:10px;margin-bottom:10px;flex-wrap:wrap">
+      <span class="badge b-info">إجمالي حسابات المشروع: ${total}</span>
+      <span class="badge b-purp">مجهولة: ${anonCache.length}</span>
+      <span class="badge b-warn">نشطة آخر ساعتين: ${act}</span>
+      <button class="btn sm" onclick="anonLoad()">🔄 تحديث</button>
+      <button class="btn bad sm" onclick="anonDeleteAll()" ${anonCache.length ? '' : 'disabled'}>🗑️ حذف كل المجهولين</button>
+      <label class="row" style="margin:0;cursor:pointer;font-size:13px"><input type="checkbox" id="anonIncAct" style="width:auto;margin:0"> تضمين النشطة آخر ساعتين</label>
+    </div>
+    ${rows.length ? `<div class="table-wrap"><table>
+      <tr><th>المعرّف (UID)</th><th>تاريخ الإنشاء</th><th>آخر دخول</th><th>الحالة</th><th>حذف</th></tr>
+      ${rows.map(u => `<tr><td dir="ltr" style="font-size:12px">${esc(u.id)}</td><td>${fmtDT(u.created)}</td><td>${fmtDT(u.last)}</td><td>${now - u.last < ANON_ACTIVE_MS ? '<span class="badge b-warn">نشط الآن</span>' : '<span class="badge b-ok">خامل</span>'}</td><td><button class="btn bad sm" onclick="anonDeleteOne('${esc(u.id)}')">🗑️ حذف</button></td></tr>`).join('')}
+    </table></div>${anonCache.length > 300 ? `<p class="mut">يُعرض أحدث 300 من ${anonCache.length}. زر "حذف كل المجهولين" يشمل الجميع.</p>` : ''}` : '<p class="mut center">✅ لا توجد حسابات مجهولة.</p>'}`;
+}
+async function anonDeleteOne(id){
+  if(!realIsRoot()) return;
+  if(!confirm('حذف هذا الحساب المجهول نهائياً؟\nإن كان صاحبه يمتحن الآن فستنقطع جلسته.')) return;
+  try{
+    await anonApi('accounts:batchDelete', {method:'POST', body:JSON.stringify({localIds:[id], force:true})});
+    anonCache = anonCache.filter(u => u.id !== id);
+    toast('🗑️ تم حذف الحساب المجهول');
+    anonDraw(anonCache.length);
+  }catch(e){ toast('تعذر الحذف: ' + (e.message || e)); }
+}
+async function anonDeleteAll(){
+  if(!realIsRoot()) return;
+  const inc = !!($('#anonIncAct') && $('#anonIncAct').checked);
+  const now = Date.now();
+  const ids = anonCache.filter(u => inc || now - u.last >= ANON_ACTIVE_MS).map(u => u.id);
+  if(!ids.length) return toast('لا توجد حسابات مجهولة قابلة للحذف (النشطة محمية)');
+  if(!confirm(`سيتم حذف ${ids.length} حساباً مجهولاً نهائياً.${inc ? '\n⚠️ يشمل الحسابات النشطة، وقد يقطع جلسات طلاب يمتحنون الآن.' : '\n(الحسابات النشطة آخر ساعتين محمية ولن تُحذف)'}\nمتابعة؟`)) return;
+  if((prompt('للتأكيد النهائي اكتب كلمة: حذف') || '').trim() !== 'حذف') return toast('تم إلغاء الحذف');
+  try{
+    let failed = 0;
+    for(let i = 0; i < ids.length; i += 500){
+      const j = await anonApi('accounts:batchDelete', {method:'POST', body:JSON.stringify({localIds:ids.slice(i, i + 500), force:true})});
+      failed += (j && j.errors && j.errors.length) || 0;
+    }
+    toast(failed ? `تم الحذف مع فشل ${failed} حساب` : `🗑️ تم حذف ${ids.length} حساباً مجهولاً`);
+    anonLoad();
+  }catch(e){ toast('تعذر الحذف: ' + (e.message || e)); }
+}
+
 async function rootPanel(onlyInactive=false){
   if(!realIsRoot()){ toast('⛔ صلاحية مرفوضة'); return home(); }
   impTeacher = null;
@@ -1583,6 +1722,13 @@ async function rootPanel(onlyInactive=false){
         <td><button class="btn bad sm" onclick="rootDeleteUnused('${esc(t.id)}')">🗑️ حذف</button></td>
       </tr>`).join('')}
     </table></div>` : (qbKeys === null ? '' : '<p class="mut center" style="padding:14px">✅ لا توجد حسابات غير مستخدمة حالياً.</p>')}
+  </div>
+  <div class="card">
+    <div class="row between" style="margin-bottom:12px">
+      <h2 style="margin:0">👤 الحسابات المجهولة في Firebase (حسابات الطلاب)</h2>
+      <button class="btn pri sm" onclick="anonLoad()">🔑 ربط صلاحية الإدارة وعرض الحسابات</button>
+    </div>
+    <div id="anonBox"><p class="mut center" style="font-size:13.5px">تُعرض هنا الحسابات المجهولة فقط (حسابات الطلاب)، ولا تظهر حسابات المعلمين أبداً. الضغط على الزر يفتح نافذة Google لتأكيد حسابك. لا تحذف أثناء وجود اختبار جارٍ إلا للضرورة.</p></div>
   </div>
   <div class="card">
     <div class="row between" style="margin-bottom:12px">
@@ -1835,12 +1981,13 @@ function sJoin(pc=''){
       const onceAid = attKey(sid);
       if(onceOn){
         let mk = null; try{ mk = await fb(`deviceLocks/${ex.id}/${auth.currentUser.uid}`); }catch{}
-        let lsAid = null; try{ lsAid = localStorage.getItem('itqan_once_' + ex.id); }catch{}
+        const localMarks = (await onceGet(ex.id)).filter(m => m && m !== onceAid);
+        let lsAid = localMarks[0] || null;
         let onceBlocked = !!(mk && mk.sid !== onceAid);
         if(!onceBlocked && lsAid && lsAid !== onceAid){
           // إن حذف المعلم المحاولة الأولى (إعادة تعيين) تُمسح العلامة المحلية ويُسمح بالدخول
           let oldAtt = true; try{ oldAtt = await fb(`attempts/${ex.id}/${lsAid}`); }catch{ oldAtt = true; }
-          if(oldAtt) onceBlocked = true; else { try{ localStorage.removeItem('itqan_once_' + ex.id); }catch{} }
+          if(oldAtt) onceBlocked = true; else { await onceDel(ex.id); }
         }
         if(onceBlocked){
           return toast('⛔ هذا الجهاز دخل هذا الاختبار من قبل، ولا يُسمح بالدخول مرة أخرى من نفس الجهاز. راجع معلمك.');
@@ -1889,8 +2036,8 @@ function sJoin(pc=''){
         fb(`attemptsMeta/${ex.id}/${att.id}`, 'PATCH', {uid:auth.currentUser.uid}).catch(()=>{});
       }
       if(onceOn){
-        try{ localStorage.setItem('itqan_once_' + ex.id, att.id); }catch{}
-        fb(`deviceLocks/${ex.id}/${auth.currentUser.uid}`, 'PUT', {sid:att.id, t:Date.now()}).catch(()=>{});
+        await onceSet(ex.id, att.id);
+        try{ await fb(`deviceLocks/${ex.id}/${auth.currentUser.uid}`, 'PUT', {sid:att.id, t:Date.now()}); }catch{}
       }
       startExam(ex, att, preCamStream, preAudioStream);
     }catch(e){stopProctoringMedia();toast(e.message)}
@@ -1903,6 +2050,13 @@ function startExam(ex, att, camStream=null, audioStream=null){
   const qMap = Object.fromEntries(ex.questions.map(q=>[q.id,q]));
   S = {ex, att, idx:0, ans:{...(att.answers||{})}, done:false, locked:false, fsOk:false, qLeft: ex.qTimer||0, audioWarnings:0, noFaceCount:0, strikes:Number(att.warns)||0, maxStrikes:isIOSDevice()?2:3};
   document.documentElement.requestFullscreen?.().then(()=>S.fsOk=true).catch(()=>{});
+  try{
+    if(navigator.wakeLock){
+      const reqWL = async()=>{ try{ if(window.__wl) return; const lk = await navigator.wakeLock.request('screen'); window.__wl = lk; lk.addEventListener('release', ()=>{ if(window.__wl === lk) window.__wl = null; }); }catch{} };
+      reqWL();
+      if(!window.__wlBound){ window.__wlBound = true; document.addEventListener('visibilitychange', ()=>{ if(!document.hidden && S && !S.done && !S.locked) reqWL(); }); }
+    }
+  }catch{}
   if(isIOSDevice() && !document.documentElement.requestFullscreen) toast('📱 جهاز iPhone لا يدعم وضع ملء الشاشة. لا تغادر هذه الصفحة إطلاقاً؛ عدد التحذيرات المسموح لك أقل (2).');
   arm();
   // علامة مائية متحركة تحمل اسم الطالب ورقمه والوقت لفضح أي تصوير خارجي
@@ -2226,7 +2380,7 @@ function startExam(ex, att, camStream=null, audioStream=null){
     if($('#ta'))$('#ta').oninput=e=>{S.ans[q.id]=e.target.value};
     if($('#pv'))$('#pv').onclick=()=>goQ(S.idx-1);
     if($('#nx'))$('#nx').onclick=()=>goQ(S.idx+1);
-    if($('#sb'))$('#sb').onclick=()=>{if(confirm('هل أنت متأكد من تسليم إجاباتك نهائياً؟'))submit()};
+    if($('#sb'))$('#sb').onclick=()=>{{ S.fsGraceUntil = Date.now() + 3000; const okc = confirm('هل أنت متأكد من تسليم إجاباتك نهائياً؟'); S.fsGraceUntil = Date.now() + 1500; if(okc) submit(); else if(S.fsOk && !document.fullscreenElement){ try{ document.documentElement.requestFullscreen?.().catch(()=>{}); }catch{} } }};
   };
   const sync = () => fb(`attempts/${ex.id}/${att.id}`, 'PATCH', {answers:S.ans}).catch(()=>{});
   const totalSec = ex.duration * 60;
@@ -2352,11 +2506,16 @@ function arm(){
   let lostTicks = 0;
   loops.push(setInterval(()=>{
     if(!S||S.done||S.locked||Date.now()<S.armAt) return;
-    const lost = document.hidden || (S.interacted && !document.hasFocus());
+    const hid = document.hidden;
+    const noFocus = !hid && S.interacted && !document.hasFocus();
+    const lost = hid || noFocus;
     if(lost){
       lostTicks++;
       examBlur(true);
-      if(lostTicks >= 3 && !S.episodeStruck){ S.episodeStruck = true; softStrike('فقدان التركيز أو فتح تطبيق/نافذة أخرى أثناء الاختبار'); }
+      if(!S.episodeStruck){
+        if(hid && lostTicks >= 3){ S.episodeStruck = true; violation(`مغادرة صفحة الاختبار وفتح تطبيق أو تبويب آخر (أكثر من ${(lostTicks*0.5).toFixed(1)} ثانية)`); }
+        else if(noFocus && lostTicks >= 4){ S.episodeStruck = true; violation(`ظهور تطبيق أو نافذة فوق الاختبار (فقدان التركيز ${(lostTicks*0.5).toFixed(1)} ثانية)`); }
+      }
     }else{
       lostTicks = 0; S.episodeStruck = false;
       examBlur(false);
@@ -2371,7 +2530,8 @@ function arm(){
     if(document.hidden){ S.hiddenAt = Date.now(); examBlur(true); }
     else if(S.hiddenAt){
       const dur = Date.now() - S.hiddenAt; S.hiddenAt = 0;
-      if(dur > 1500 && !S.episodeStruck) softStrike('ترك الصفحة أو تبديل التطبيق');
+      if(dur > 1500 && !S.episodeStruck){ S.episodeStruck = true; violation(`ترك صفحة الاختبار وفتح تطبيق أو تبويب آخر لمدة ${(dur/1000).toFixed(1)} ثانية`); return; }
+      if(dur > 600 && !S.episodeStruck) softStrike('انقطاع قصير عن صفحة الاختبار');
       S.episodeStruck = false;
     }
   });
@@ -2392,7 +2552,16 @@ function arm(){
       if(window.innerHeight > S.initH) S.initH = window.innerHeight;
       if(shrunkW || shrunkH || split){
         examBlur(true);
-        softStrike('محاولة تقسيم الشاشة أو تصغير النافذة');
+        const w0 = S.initW, h0 = S.initH;
+        setTimeout(()=>{
+          if(!S||S.done||S.locked) return;
+          const tg = document.activeElement && document.activeElement.tagName;
+          const stillW = w0 - window.innerWidth > 90;
+          const stillH = (h0 - window.innerHeight) / h0 > 0.30;
+          const stillSplit = !!document.fullscreenElement && isSplitScreen();
+          if((stillW || stillH || stillSplit) && tg !== 'TEXTAREA' && tg !== 'INPUT') violation('تقسيم الشاشة أو فتح تطبيق في نافذة جانبية/عائمة فوق الاختبار');
+          else examBlur(false);
+        }, 2000);
         S.initW = window.innerWidth; S.initH = window.innerHeight;
       }
     }, 900);
@@ -2418,7 +2587,7 @@ function arm(){
   window.addEventListener('beforeunload',e=>{if(S&&!S.done){e.preventDefault();e.returnValue=''}});
  document.addEventListener('fullscreenchange',()=>{
     if(S && !S.done && !S.locked && S.fsOk && !document.fullscreenElement){ 
-      violation('الخروج من وضع ملء الشاشة الإجباري'); 
+      if(Date.now() > (S.fsGraceUntil||0)) violation('الخروج من وضع ملء الشاشة الإجباري'); 
     }
   });
  
