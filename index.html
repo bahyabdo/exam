@@ -341,6 +341,64 @@ async function onceDel(id){
   }catch{}
 }
 
+/* ============== تنسيق نصوص الأسئلة: ألوان وسطر جديد ============== */
+const FMT_COLORS = {r:'#dc2626', b:'#2563eb', g:'#16a34a', o:'#ea580c', p:'#7c3aed'};
+const FMT_TAG = /\{\{([rbgop])\|((?:(?!\{\{|\}\})[\s\S])*)\}\}/g;
+function fmt(s){
+  return esc(s)
+    .replace(FMT_TAG, (m, c, t) => `<span style="color:${FMT_COLORS[c]};font-weight:700">${t}</span>`)
+    .replace(/\{\{br\}\}/g, '<br>')
+    .replace(/\r?\n/g, '<br>');
+}
+const plainFmt = s => String(s ?? '').replace(FMT_TAG, '$2').replace(/\{\{br\}\}/g, ' ');
+function fmtApply(kind, qi){
+  const el = window.__fmtLast;
+  if(!el || !document.body.contains(el)) return toast('اضغط داخل نص السؤال أو أحد خياراته أولاً، ثم حدّد الكلمة');
+  const dq = el.dataset.qt !== undefined ? +el.dataset.qt : +String(el.dataset.op).split(':')[0];
+  if(dq !== qi) return toast('اضغط داخل نص هذا السؤال أو خياراته أولاً');
+  let v = el.value, a = el.selectionStart, b = el.selectionEnd;
+  if(kind === 'nl'){
+    const ins = el.tagName === 'TEXTAREA' ? '\n' : '{{br}}';
+    v = v.slice(0, a) + ins + v.slice(b);
+    a = b = a + ins.length;
+  }else{
+    while(a < b && /\s/.test(v[a])) a++;
+    while(b > a && /\s/.test(v[b-1])) b--;
+    if(a === b) return toast('حدّد الكلمة أو الجملة أولاً ثم اختر اللون');
+    const re = new RegExp(FMT_TAG.source, 'g');
+    let m;
+    while((m = re.exec(v)) !== null){
+      const st = m.index, en = m.index + m[0].length;
+      if(st < b && en > a){ a = Math.min(a, st); b = Math.max(b, en); }
+    }
+    const inner = v.slice(a, b).replace(new RegExp(FMT_TAG.source, 'g'), '$2');
+    let rep2;
+    if(kind === 'clear') rep2 = inner;
+    else rep2 = inner.split('{{br}}').map(p => p.trim() ? `{{${kind}|${p}}}` : p).join('{{br}}');
+    v = v.slice(0, a) + rep2 + v.slice(b);
+    b = a + rep2.length;
+  }
+  el.value = v;
+  el.dispatchEvent(new Event('input', {bubbles:true}));
+  try{ el.focus(); el.setSelectionRange(a, b); }catch{}
+}
+function fmtUpdPrev(t){
+  const d = t.dataset || {};
+  if(d.qt !== undefined){
+    const pv = document.querySelector(`[data-pv="${d.qt}"]`);
+    if(pv){ const show = /\{\{|\n/.test(t.value); pv.style.display = show ? '' : 'none'; if(show) pv.innerHTML = fmt(t.value); }
+  }else if(d.op !== undefined){
+    const pv = document.querySelector(`[data-pvo="${d.op}"]`);
+    if(pv){ const show = /\{\{/.test(t.value); pv.style.display = show ? '' : 'none'; if(show) pv.innerHTML = fmt(t.value); }
+  }
+}
+if(!window.__fmtBound){
+  window.__fmtBound = true;
+  document.addEventListener('focusin', e => { const d = e.target && e.target.dataset; if(d && (d.qt !== undefined || d.op !== undefined)) window.__fmtLast = e.target; });
+  document.addEventListener('input', e => { if(e.target && e.target.dataset) fmtUpdPrev(e.target); });
+  document.addEventListener('mousedown', e => { if(e.target && e.target.dataset && e.target.dataset.fc) e.preventDefault(); }, true);
+}
+
 function headerHtml(activeTab='home'){
   const isDk = document.body.classList.contains('dark');
   const ann = sysCfg.announcement ? `<div class="announce-bar">📢 ${esc(sysCfg.announcement)}</div>` : '';
@@ -681,8 +739,8 @@ function exportExamHtml(ex){
   delete cleanEx.owner; delete cleanEx.open; delete cleanEx.code; delete cleanEx.codeAt; delete cleanEx.openAt; delete cleanEx.closeAt; delete cleanEx.schedOff; delete cleanEx.openedAt;
   const payload = btoa(unescape(encodeURIComponent(JSON.stringify(cleanEx))));
   const qPreview = (ex.questions||[]).map((q,i)=>`<div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:12px;padding:14px;margin:10px 0">
-    <b>س${i+1} (${q.points} درجة): ${esc(q.text)}</b>
-    ${q.options?`<ul>${q.options.map((o,idx)=>`<li>${esc(o)} ${(q.type==='mcq'?q.correct===idx:(q.correct||[]).includes(idx))?'✅':''}</li>`).join('')}</ul>`:''}
+    <b>س${i+1} (${q.points} درجة): ${fmt(q.text)}</b>
+    ${q.options?`<ul>${q.options.map((o,idx)=>`<li>${fmt(o)} ${(q.type==='mcq'?q.correct===idx:(q.correct||[]).includes(idx))?'✅':''}</li>`).join('')}</ul>`:''}
     ${q.type==='tf'?`<p>الإجابة: <b>${q.correct===0?'صح':'خطأ'}</b></p>`:''}
     ${q.type==='short'?`<p>الإجابة النموذجية: <b>${esc(q.correct)}</b></p>`:''}
   </div>`).join('');
@@ -723,8 +781,8 @@ function exportQBankHtml(bankList, tName){
   if(!confirm(`هل تريد حفظ نسخة احتياطية كاملة لبنك الأسئلة (${bankList.length} سؤال) على جهازك؟`)) return;
   const payload = btoa(unescape(encodeURIComponent(JSON.stringify(bankList))));
   const qPreview = bankList.map((q,i)=>`<div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:12px;padding:14px;margin:10px 0">
-    <b>س${i+1} (${q.points} درجة): ${esc(q.text)}</b>
-    ${q.options?`<ul>${q.options.map((o,idx)=>`<li>${esc(o)} ${(q.type==='mcq'?q.correct===idx:(q.correct||[]).includes(idx))?'✅':''}</li>`).join('')}</ul>`:''}
+    <b>س${i+1} (${q.points} درجة): ${fmt(q.text)}</b>
+    ${q.options?`<ul>${q.options.map((o,idx)=>`<li>${fmt(o)} ${(q.type==='mcq'?q.correct===idx:(q.correct||[]).includes(idx))?'✅':''}</li>`).join('')}</ul>`:''}
     ${q.type==='tf'?`<p>الإجابة: <b>${q.correct===0?'صح':'خطأ'}</b></p>`:''}
     ${q.type==='short'?`<p>الإجابة النموذجية: <b>${esc(q.correct)}</b></p>`:''}
   </div>`).join('');
@@ -768,14 +826,14 @@ async function previewExam(id){
   const drawP = () => {
     const q = qs[idx], a = ans[q.id];
     let inp = '';
-    if(q.type==='mcq'||q.type==='multi') inp = q.options.map((o,oi)=>`<button class="opt ${(q.type==='mcq'?a===oi:(a||[]).includes(oi))?'sel':''}" data-po="${oi}"><i>${q.type==='mcq'?'●':'✓'}</i><span>${esc(o)}</span></button>`).join('');
+    if(q.type==='mcq'||q.type==='multi') inp = q.options.map((o,oi)=>`<button class="opt ${(q.type==='mcq'?a===oi:(a||[]).includes(oi))?'sel':''}" data-po="${oi}"><i>${q.type==='mcq'?'●':'✓'}</i><span>${fmt(o)}</span></button>`).join('');
     if(q.type==='tf') inp = [0,1].map(k=>`<button class="opt ${a===k?'sel':''}" data-po="${k}"><i>●</i><span>${k===0?'صح':'خطأ'}</span></button>`).join('');
     if(q.type==='short'||q.type==='essay') inp = `<textarea placeholder="مساحة إجابة الطالب..."></textarea>`;
     m.innerHTML = `<div>
       <div class="row between" style="margin-bottom:10px"><span class="badge b-purp">👁️ وضع معاينة المعلم (لا تُحفظ بيانات)</span><button class="btn sm" id="clP">✕ إغلاق المعاينة</button></div>
       <div class="row between"><span class="badge b-info">سؤال ${idx+1} من ${qs.length}</span><span class="badge b-warn">${q.points} درجة</span></div>
       ${q.img?`<img src="${esc(q.img)}" style="max-width:100%;max-height:220px;border-radius:12px;margin-top:10px">`:''}
-      <h2 style="margin:12px 0">${esc(q.text)}</h2>${inp}
+      <h2 style="margin:12px 0">${fmt(q.text)}</h2>${inp}
       <div class="row between" style="margin-top:16px">
         ${idx>0?'<button class="btn sm" id="pPrev">→ السابق</button>':'<span></span>'}
         ${idx<qs.length-1?'<button class="btn pri sm" id="pNext">التالي ←</button>':'<button class="btn ok sm" id="clP2">✔ إنهاء المعاينة</button>'}
@@ -1062,7 +1120,7 @@ async function builder(id){
         </div>
       </div>
       ${bankList.length ? bankList.map((bq,i)=>`<div class="qc row between">
-        <div style="max-width:74%"><b>${esc(bq.text)}</b><div class="mut">${QT[bq.type]} | ${bq.points} درجة</div></div>
+        <div style="max-width:74%"><b>${fmt(bq.text)}</b><div class="mut">${QT[bq.type]} | ${bq.points} درجة</div></div>
         <div class="row">
           <button class="btn pri sm" data-impb="${i}">＋ إضافة</button>
           <button class="btn bad sm" data-delb="${bq.id}">🗑️</button>
@@ -1224,17 +1282,25 @@ async function builder(id){
   };
   const qCard=(q,i)=>{
     let ed='';
-    if(q.type==='mcq'||q.type==='multi')ed=q.options.map((o,k)=>`<div class="row" style="margin:6px 0;flex-wrap:nowrap"><input type="${q.type==='mcq'?'radio':'checkbox'}" name="c${i}" style="width:auto;margin:0" data-ok="${i}:${k}" ${(q.type==='mcq'?q.correct===k:q.correct.includes(k))?'checked':''}><input data-op="${i}:${k}" value="${esc(o)}" placeholder="الخيار ${k+1}">${q.options.length>2?`<button class="btn bad sm" data-ro="${i}:${k}">✕</button>`:''}</div>`).join('')+`<button class="btn sm" data-ao="${i}">＋ إضافة خيار</button>`;
+    if(q.type==='mcq'||q.type==='multi')ed=q.options.map((o,k)=>`<div class="row" style="margin:6px 0;flex-wrap:nowrap"><input type="${q.type==='mcq'?'radio':'checkbox'}" name="c${i}" style="width:auto;margin:0" data-ok="${i}:${k}" ${(q.type==='mcq'?q.correct===k:q.correct.includes(k))?'checked':''}><input data-op="${i}:${k}" value="${esc(o)}" placeholder="الخيار ${k+1}">${q.options.length>2?`<button class="btn bad sm" data-ro="${i}:${k}">✕</button>`:''}</div><div class="mut" data-pvo="${i}:${k}" style="${/\{\{/.test(o)?'':'display:none;'}margin:-2px 8px 6px;font-size:14px">${fmt(o)}</div>`).join('')+`<button class="btn sm" data-ao="${i}">＋ إضافة خيار</button>`;
     if(q.type==='tf')ed=`<div class="row" style="margin-top:8px">${['صح','خطأ'].map((l,k)=>`<label class="row" style="margin:0"><input type="radio" name="tf${i}" style="width:auto;margin:0" data-ok="${i}:${k}" ${q.correct===k?'checked':''}> ${l}</label>`).join('')}</div>`;
     if(q.type==='short')ed=`<label>الإجابة النموذجية الصحيحة</label><input data-sh="${i}" value="${esc(q.correct)}">`;
     return `<div class="qc"><div class="row between"><b>سؤال ${i+1} <span class="badge b-info">${QT[q.type]}</span></b><div class="row"><label style="margin:0">الدرجة</label><input type="number" min="1" style="width:68px;margin:0" data-pt="${i}" value="${q.points}"><button class="btn sm" data-svb="${i}" title="حفظ في بنك الأسئلة الشخصي الدائم">⭐ حفظ بالبنك</button>${i?`<button class="btn sm" data-mv="${i}:-1">↑</button>`:''}${i<M.questions.length-1?`<button class="btn sm" data-mv="${i}:1">↓</button>`:''}<button class="btn bad sm" data-dq="${i}">حذف</button></div></div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:8px 0 4px">
+      <span class="mut" style="font-size:12.5px">تنسيق (حدّد الكلمة ثم اضغط):</span>
+      ${[['r','#dc2626','أحمر'],['b','#2563eb','أزرق'],['g','#16a34a','أخضر'],['o','#ea580c','برتقالي'],['p','#7c3aed','بنفسجي']].map(c=>`<button type="button" class="btn sm" data-fc="${c[0]}" data-fq="${i}" title="${c[2]}" style="background:${c[1]};color:#fff;min-width:34px;padding:4px 10px">A</button>`).join('')}
+      <button type="button" class="btn sm" data-fc="clear" data-fq="${i}" title="إزالة اللون من النص المحدد">✖ لون</button>
+      <button type="button" class="btn sm" data-fc="nl" data-fq="${i}" title="إدراج سطر جديد عند المؤشر">↵ سطر جديد</button>
+    </div>
     <textarea data-qt="${i}" placeholder="اكتب نص السؤال هنا..." style="min-height:60px">${esc(q.text)}</textarea>
+    <div class="mut" data-pv="${i}" style="${/\{\{|\n/.test(q.text||'')?'':'display:none;'}background:var(--card2);border:1px dashed var(--bd);border-radius:10px;padding:8px 12px;margin:4px 0;font-size:15px;color:inherit">${fmt(q.text||'')}</div>
     <input data-qi="${i}" value="${esc(q.img||'')}" placeholder="🖼️ رابط صورة توضيحية للسؤال (اختياري)..." style="font-size:13px;padding:8px 12px">
     ${ed}</div>`;
   };
   app.oninput=e=>{const d=e.target.dataset;if(d.f&&e.target.type!=='checkbox')M[d.f]=['duration','rotate','qTimer','joinCutoff'].includes(d.f)?+e.target.value:e.target.value;if(d.qt!==undefined)M.questions[d.qt].text=e.target.value;if(d.qi!==undefined)M.questions[d.qi].img=e.target.value;if(d.pt!==undefined)M.questions[d.pt].points=+e.target.value||1;if(d.sh!==undefined)M.questions[d.sh].correct=e.target.value;if(d.op){const[i,k]=d.op.split(':');M.questions[i].options[k]=e.target.value}};
   app.onchange=e=>{const d=e.target.dataset;if(d.f&&e.target.type==='checkbox'){M[d.f]=e.target.checked;if(d.f==='restrictStudents')draw();}if(d.ok){const[i,k]=d.ok.split(':').map(Number),q=M.questions[i];if(q.type==='multi'){q.correct=e.target.checked?[...new Set([...q.correct,k])]:q.correct.filter(x=>x!==k)}else q.correct=k}};
   app.onclick=async e=>{const d=e.target.dataset;
+    if(d.fc){fmtApply(d.fc,+d.fq);return}
     if(d.add){M.questions.push(mk(d.add));draw()}
     if(d.ao!==undefined){M.questions[d.ao].options.push('');draw()}
     if(d.ro){const[i,k]=d.ro.split(':').map(Number),q=M.questions[i];q.options.splice(k,1);if(q.type==='mcq'&&q.correct>=q.options.length)q.correct=0;draw()}
@@ -1397,7 +1463,7 @@ async function results(id){
     <h2>⚠️ الأسئلة الشائعة غير الصائبة (نسبة الإجابة الصحيحة أقل من 60%)</h2>
     ${hardQuestions.length ? hardQuestions.map(q=>`
       <div class="card-soft row between" style="margin-bottom:8px">
-        <div style="max-width:75%"><b>${esc(q.text)}</b></div>
+        <div style="max-width:75%"><b>${fmt(q.text)}</b></div>
         <div><span class="badge b-bad">الإجابات الصحيحة: ${q.correctCount} / ${q.total} (${q.ratio}%)</span></div>
       </div>`).join('') : '<p class="mut">ممتاز! لا توجد أسئلة ذات نسبة خطأ مرتفعة حتى الآن.</p>'}
   </div>
@@ -1499,7 +1565,7 @@ async function results(id){
       const a=atts[+d.v], m=document.createElement('div'); m.className='modal';
       m.innerHTML=`<div><div class="row between"><h2>إجابات الطالب: ${esc(a.name)}</h2><button class="btn sm" id="cl">✕</button></div>
         ${a.lastViolation?`<p class="badge b-bad" style="margin:8px 0">سبب القفل: ${esc(a.lastViolation)}</p>`:''}
-        ${qs.map((q,k)=>`<div class="qc"><b>س${k+1}: ${esc(q.text)}</b><p class="mut" style="margin:6px 0">إجابة الطالب: ${esc(fmtAns(q,a.answers?.[q.id]))}</p>
+        ${qs.map((q,k)=>`<div class="qc"><b>س${k+1}: ${fmt(q.text)}</b><p class="mut" style="margin:6px 0">إجابة الطالب: ${esc(fmtAns(q,a.answers?.[q.id]))}</p>
         <div class="row"><label style="margin:0">الدرجة (من ${q.points}):</label><input type="number" step="0.5" min="0" max="${q.points}" style="width:85px;margin:0" data-g="${q.id}" value="${a.graded?.[q.id]??0}"></div></div>`).join('')}
         <button class="btn pri" id="sg" style="width:100%">حفظ التعديل</button></div>`;
       document.body.appendChild(m);$('#cl').onclick=()=>m.remove();
@@ -1513,7 +1579,7 @@ async function results(id){
     }
   };
 }
-const fmtAns=(q,v)=>v===undefined||v===null||v===''?'لم يجب':q.type==='mcq'?q.options[v]:q.type==='multi'?(v||[]).map(i=>q.options[i]).join('، '):q.type==='tf'?(v===0?'صح':'خطأ'):v;
+const fmtAns=(q,v)=>v===undefined||v===null||v===''?'لم يجب':q.type==='mcq'?plainFmt(q.options[v]):q.type==='multi'?(v||[]).map(i=>plainFmt(q.options[i])).join('، '):q.type==='tf'?(v===0?'صح':'خطأ'):v;
 /* ============== لوحة تحكم الأدمن / الروت المتقدمة ============== */
 async function loadAttemptsShallow(){
   const top = await fb('attempts?shallow=true').catch(()=>null) || {};
@@ -2348,7 +2414,7 @@ function startExam(ex, att, camStream=null, audioStream=null){
     document.body.classList.add('exam');
     const item = att.order[S.idx], q = qMap[item.id], a = S.ans[q.id];
     let inp='';
-    if(q.type==='mcq'||q.type==='multi')inp=item.opts.map(oi=>`<button class="opt ${(q.type==='mcq'?a===oi:(a||[]).includes(oi))?'sel':''}" data-o="${oi}"><i>${q.type==='mcq'?'●':'✓'}</i><span>${esc(q.options[oi])}</span></button>`).join('');
+    if(q.type==='mcq'||q.type==='multi')inp=item.opts.map(oi=>`<button class="opt ${(q.type==='mcq'?a===oi:(a||[]).includes(oi))?'sel':''}" data-o="${oi}"><i>${q.type==='mcq'?'●':'✓'}</i><span>${fmt(q.options[oi])}</span></button>`).join('');
     if(q.type==='tf')inp=[0,1].map(k=>`<button class="opt ${a===k?'sel':''}" data-o="${k}"><i>●</i><span>${k===0?'صح':'خطأ'}</span></button>`).join('');
     if(q.type==='short'||q.type==='essay')inp=`<textarea id="ta" placeholder="اكتب إجابتك هنا...">${esc(a||'')}</textarea>`;
     const navDots = att.order.map((it, i) => {
@@ -2369,7 +2435,7 @@ function startExam(ex, att, camStream=null, audioStream=null){
     <div class="card">
       <div class="row between"><span class="badge b-info">سؤال ${S.idx+1} من ${att.order.length}</span><span class="badge b-warn">${q.points} درجة</span></div>
       ${q.img?`<div class="center" style="margin-top:12px"><img src="${esc(q.img)}" style="max-width:100%;max-height:260px;border-radius:14px;border:1px solid var(--bd)"></div>`:''}
-      <h2 style="margin:14px 0">${esc(q.text)}</h2>${inp}
+      <h2 style="margin:14px 0">${fmt(q.text)}</h2>${inp}
       <div class="row between" style="margin-top:18px">
         ${ex.allowBack&&!ex.qTimer&&S.idx>0?'<button class="btn" id="pv">→ السابق</button>':'<span></span>'}
         ${S.idx<att.order.length-1?'<button class="btn pri" id="nx">التالي ←</button>':'<button class="btn ok" id="sb">✔ تسليم الاختبار</button>'}
