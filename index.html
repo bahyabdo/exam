@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Itqan | منصة إتقان للاختبارات الآمنة</title>
-<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&family=Tajawal:wght@400;700;800&family=Amiri:wght@400;700&family=Almarai:wght@400;700;800&family=Noto+Naskh+Arabic:wght@400;700&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"></script>
@@ -99,6 +99,16 @@ table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:11px 10px
 .chart-bar{width:100%;max-width:42px;background:linear-gradient(180deg,#0ea5e9,#4f46e5);border-radius:8px 8px 0 0;transition:height .5s;min-height:6px;position:relative}
 .chart-cnt{font-size:12px;font-weight:800;color:#0ea5e9;margin-bottom:4px}
 .chart-lbl{font-size:12px;color:var(--mut);margin-top:6px;font-weight:700}
+.qrich{font-size:19px;font-weight:600;margin:12px 0;line-height:1.8;word-break:break-word}
+.qrich b,.qrich [style*="bold"]{font-weight:800}
+.qrich ul,.qrich ol{margin:6px 0;padding-inline-start:26px}
+.rq-ed{min-height:90px;border:1.5px solid var(--bd);border-radius:12px;padding:10px 12px;background:var(--card2);color:var(--tx);font-size:16px;line-height:1.8;outline:none;margin:4px 0}
+.rq-ed:focus{border-color:var(--pr,#4f46e5)}
+.rq-ed:empty:before{content:attr(data-ph);color:#94a3b8}
+.rq-tb{display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin:8px 0 2px}
+.rq-tb select{width:auto;margin:0;padding:4px 8px;font-size:13px}
+.rq-tb .btn.sm{padding:4px 9px;min-width:30px}
+.rq-sw{width:22px;height:22px;border-radius:6px;border:1px solid rgba(0,0,0,.25);cursor:pointer;padding:0;min-width:0}
 .modal{position:fixed;inset:0;background:rgba(15,23,42,.6);backdrop-filter:blur(5px);display:flex;align-items:center;justify-content:center;padding:16px;z-index:60}
 .modal>div{background:var(--card);color:var(--tx);border:1px solid var(--bd);border-radius:22px;padding:24px;max-width:740px;width:100%;max-height:88vh;overflow:auto;box-shadow:0 20px 45px rgba(15,23,42,.25)}
 .toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:#0f172a;color:#fff;padding:12px 24px;border-radius:14px;z-index:99;box-shadow:0 10px 30px rgba(15,23,42,.3);font-weight:700;max-width:92vw;text-align:center}
@@ -399,6 +409,107 @@ if(!window.__fmtBound){
   document.addEventListener('mousedown', e => { if(e.target && e.target.dataset && e.target.dataset.fc) e.preventDefault(); }, true);
 }
 
+/* ============== محرر تنسيق نص السؤال (غني) ============== */
+const RQ_FONTS = {cairo:"Cairo,sans-serif", tajawal:"Tajawal,sans-serif", amiri:"Amiri,serif", almarai:"Almarai,sans-serif", naskh:"'Noto Naskh Arabic',serif"};
+const RQ_SIZES = ['small','medium','large','x-large','xx-large'];
+const RQ_TAGS = new Set(['B','I','U','S','STRIKE','BR','DIV','P','SPAN','UL','OL','LI','STRONG','EM','FONT']);
+function rqColor(v){ v=String(v||'').trim(); const m=v.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i)||null; if(m) return v.toLowerCase(); const r=v.match(/^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$/i); if(r&&[r[1],r[2],r[3]].every(x=>+x<=255)) return `rgb(${+r[1]},${+r[2]},${+r[3]})`; return ''; }
+function rqCleanStyle(st){
+  const o=[]; if(!st) return '';
+  String(st).split(';').forEach(p=>{
+    const i=p.indexOf(':'); if(i<0) return;
+    const k=p.slice(0,i).trim().toLowerCase(), v=p.slice(i+1).trim().toLowerCase();
+    if(k==='color'){ const c=rqColor(v); if(c) o.push('color:'+c); }
+    else if(k==='background-color'||k==='background'){ const c=rqColor(v); if(c) o.push('background-color:'+c); }
+    else if(k==='font-family'){ const f=v.replace(/["']/g,''); for(const n in RQ_FONTS){ if(f.includes(n==='naskh'?'noto naskh arabic':n)){ o.push('font-family:'+RQ_FONTS[n]); break; } } }
+    else if(k==='font-size'){ if(RQ_SIZES.includes(v)) o.push('font-size:'+v); }
+    else if(k==='font-weight'){ if(v==='bold'||v==='700'||v==='800'||v==='900') o.push('font-weight:bold'); }
+    else if(k==='font-style'){ if(v==='italic') o.push('font-style:italic'); }
+    else if(k==='text-decoration'||k==='text-decoration-line'){ const t=[]; if(v.includes('underline')) t.push('underline'); if(v.includes('line-through')) t.push('line-through'); if(t.length) o.push('text-decoration:'+t.join(' ')); }
+    else if(k==='text-align'){ if(['right','left','center','justify'].includes(v)) o.push('text-align:'+v); }
+  });
+  if(o.some(x=>x.startsWith('background-color'))&&!o.some(x=>x.startsWith('color:'))) o.push('color:#111827');
+  return o.join(';');
+}
+function richSafe(html){
+  html=String(html||''); if(html.length>20000) html=html.slice(0,20000);
+  const doc=new DOMParser().parseFromString('<body>'+html+'</body>','text/html');
+  const out=document.createElement('div');
+  (function walk(src,dst){
+    src.childNodes.forEach(n=>{
+      if(n.nodeType===3){ dst.appendChild(document.createTextNode(n.nodeValue)); return; }
+      if(n.nodeType!==1) return;
+      let t=n.tagName;
+      if(['SCRIPT','STYLE','IFRAME','OBJECT','EMBED','SVG','MATH','TEMPLATE','NOSCRIPT'].includes(t)) return;
+      if(!RQ_TAGS.has(t)){ walk(n,dst); return; }
+      let tag=t.toLowerCase(); if(tag==='strong') tag='b'; if(tag==='em') tag='i'; if(tag==='strike') tag='s';
+      let st=n.getAttribute('style')||'';
+      if(tag==='font'){ tag='span'; const f=[]; const fc=n.getAttribute('color'); if(fc) f.push('color:'+fc); const fs=n.getAttribute('size'); const mp={1:'small',2:'small',3:'medium',4:'medium',5:'x-large',6:'xx-large',7:'xx-large'}; if(fs&&mp[fs]) f.push('font-size:'+mp[fs]); const ff=n.getAttribute('face'); if(ff) f.push('font-family:'+ff); st=f.join(';')+';'+st; }
+      const el=document.createElement(tag);
+      const cs=(tag==='br')?'':rqCleanStyle(st); if(cs) el.setAttribute('style',cs);
+      if(tag!=='br') walk(n,el);
+      dst.appendChild(el);
+    });
+  })(doc.body,out);
+  return out.innerHTML;
+}
+function richToText(html){
+  const d=document.createElement('div'); d.innerHTML=richSafe(html);
+  d.querySelectorAll('br').forEach(b=>b.replaceWith('\n'));
+  d.querySelectorAll('div,p,li').forEach(b=>b.insertAdjacentText('afterend','\n'));
+  return (d.textContent||'').replace(/\n{3,}/g,'\n\n').trim();
+}
+const qHtml = q => (q && q.rich) ? richSafe(q.rich) : fmt(q ? q.text : '');
+const qTitleHtml = (q, mg) => (q && q.rich) ? `<div class="qrich" style="margin:${mg}px 0">${richSafe(q.rich)}</div>` : `<h2 style="margin:${mg}px 0">${fmt(q ? q.text : '')}</h2>`;
+function rqSave(){ const sel=window.getSelection(); if(sel&&sel.rangeCount){ const r=sel.getRangeAt(0); const ed=document.querySelector('.rq-ed:focus, .rq-ed'); const host=(r.commonAncestorContainer.nodeType===1?r.commonAncestorContainer:r.commonAncestorContainer.parentElement); const e2=host&&host.closest&&host.closest('.rq-ed'); if(e2){ window.__rqSel={ed:e2,range:r.cloneRange()}; } } }
+function rqCmd(cmd,val,qi){
+  let ed=document.querySelector(`.rq-ed[data-rq="${qi}"]`); if(!ed) return;
+  const st=window.__rqSel;
+  ed.focus();
+  if(st&&st.ed===ed){ try{ const sel=window.getSelection(); sel.removeAllRanges(); sel.addRange(st.range); }catch{} }
+  try{ document.execCommand('styleWithCSS',false,true); }catch{}
+  if(cmd==='fontName'){ document.execCommand('fontName',false,val); }
+  else if(cmd==='fontSize'){ document.execCommand('fontSize',false,val); }
+  else document.execCommand(cmd,false,val);
+  ed.dispatchEvent(new Event('input',{bubbles:true}));
+  rqSave();
+}
+if(!window.__rqBound){
+  window.__rqBound=true;
+  document.addEventListener('selectionchange', rqSave);
+  document.addEventListener('mousedown', e=>{ const t=e.target&&e.target.closest&&e.target.closest('[data-rqb]'); if(t) e.preventDefault(); }, true);
+  document.addEventListener('paste', e=>{ const t=e.target&&e.target.closest&&e.target.closest('.rq-ed'); if(!t) return; e.preventDefault(); const tx=(e.clipboardData||window.clipboardData).getData('text/plain')||''; document.execCommand('insertText',false,tx); });
+  document.addEventListener('drop', e=>{ if(e.target&&e.target.closest&&e.target.closest('.rq-ed')) e.preventDefault(); });
+}
+const RQ_SW=['#dc2626','#2563eb','#16a34a','#ea580c','#7c3aed','#db2777','#0891b2','#854d0e'];
+const RQ_HL=['#fef08a','#bbf7d0','#bfdbfe','#fbcfe8','#fed7aa'];
+const rqToolbar = i => `<div class="rq-tb">
+  <button type="button" class="btn sm" data-rqb="1" data-rc="bold" data-fq="${i}" title="غامق"><b>B</b></button>
+  <button type="button" class="btn sm" data-rqb="1" data-rc="italic" data-fq="${i}" title="مائل"><i>I</i></button>
+  <button type="button" class="btn sm" data-rqb="1" data-rc="underline" data-fq="${i}" title="تسطير"><u>U</u></button>
+  <button type="button" class="btn sm" data-rqb="1" data-rc="strikeThrough" data-fq="${i}" title="يتوسطه خط"><s>S</s></button>
+  <select data-rqsel="font" data-fq="${i}" title="نوع الخط"><option value="">الخط</option><option value="Cairo">Cairo</option><option value="Tajawal">Tajawal</option><option value="Amiri">Amiri (نسخ تقليدي)</option><option value="Almarai">Almarai</option><option value="Noto Naskh Arabic">Noto Naskh</option></select>
+  <select data-rqsel="size" data-fq="${i}" title="حجم الخط"><option value="">الحجم</option><option value="2">صغير</option><option value="3">عادي</option><option value="5">كبير</option><option value="6">كبير جداً</option></select>
+  <span class="mut" style="font-size:12px">لون:</span>${RQ_SW.map(c=>`<button type="button" class="rq-sw" data-rqb="1" data-rc="foreColor" data-rv="${c}" data-fq="${i}" style="background:${c}" title="لون الخط"></button>`).join('')}
+  <span class="mut" style="font-size:12px">تظليل:</span>${RQ_HL.map(c=>`<button type="button" class="rq-sw" data-rqb="1" data-rc="hiliteColor" data-rv="${c}" data-fq="${i}" style="background:${c}" title="تظليل"></button>`).join('')}
+  <button type="button" class="btn sm" data-rqb="1" data-rc="justifyRight" data-fq="${i}" title="يمين">⇥</button>
+  <button type="button" class="btn sm" data-rqb="1" data-rc="justifyCenter" data-fq="${i}" title="توسيط">≡</button>
+  <button type="button" class="btn sm" data-rqb="1" data-rc="justifyLeft" data-fq="${i}" title="يسار">⇤</button>
+  <button type="button" class="btn sm" data-rqb="1" data-rc="justifyFull" data-fq="${i}" title="ضبط">☰</button>
+  <button type="button" class="btn sm" data-rqb="1" data-rc="insertUnorderedList" data-fq="${i}" title="قائمة نقطية">• قائمة</button>
+  <button type="button" class="btn sm" data-rqb="1" data-rc="insertOrderedList" data-fq="${i}" title="قائمة مرقمة">1. قائمة</button>
+  <button type="button" class="btn sm" data-rqb="1" data-rc="removeFormat" data-fq="${i}" title="مسح التنسيق من النص المحدد">✖ مسح</button>
+  <button type="button" class="btn sm" data-rqb="1" data-rc="undo" data-fq="${i}" title="تراجع">↶</button>
+  <button type="button" class="btn sm" data-rqb="1" data-rc="redo" data-fq="${i}" title="إعادة">↷</button>
+</div>`;
+
+const miniTb = i => `    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:8px 0 4px">
+      <span class="mut" style="font-size:12.5px">تنسيق الخيارات (اضغط داخل الخيار، حدّد الكلمة ثم اللون):</span>
+      ${[['r','#dc2626','أحمر'],['b','#2563eb','أزرق'],['g','#16a34a','أخضر'],['o','#ea580c','برتقالي'],['p','#7c3aed','بنفسجي']].map(c=>`<button type="button" class="btn sm" data-fc="${c[0]}" data-fq="${i}" title="${c[2]}" style="background:${c[1]};color:#fff;min-width:34px;padding:4px 10px">A</button>`).join('')}
+      <button type="button" class="btn sm" data-fc="clear" data-fq="${i}" title="إزالة اللون من النص المحدد">✖ لون</button>
+      <button type="button" class="btn sm" data-fc="nl" data-fq="${i}" title="إدراج سطر جديد عند المؤشر">↵ سطر جديد</button>
+    </div>
+`;
 function headerHtml(activeTab='home'){
   const isDk = document.body.classList.contains('dark');
   const ann = sysCfg.announcement ? `<div class="announce-bar">📢 ${esc(sysCfg.announcement)}</div>` : '';
@@ -739,7 +850,7 @@ function exportExamHtml(ex){
   delete cleanEx.owner; delete cleanEx.open; delete cleanEx.code; delete cleanEx.codeAt; delete cleanEx.openAt; delete cleanEx.closeAt; delete cleanEx.schedOff; delete cleanEx.openedAt;
   const payload = btoa(unescape(encodeURIComponent(JSON.stringify(cleanEx))));
   const qPreview = (ex.questions||[]).map((q,i)=>`<div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:12px;padding:14px;margin:10px 0">
-    <b>س${i+1} (${q.points} درجة): ${fmt(q.text)}</b>
+    <b>س${i+1} (${q.points} درجة): ${qHtml(q)}</b>
     ${q.options?`<ul>${q.options.map((o,idx)=>`<li>${fmt(o)} ${(q.type==='mcq'?q.correct===idx:(q.correct||[]).includes(idx))?'✅':''}</li>`).join('')}</ul>`:''}
     ${q.type==='tf'?`<p>الإجابة: <b>${q.correct===0?'صح':'خطأ'}</b></p>`:''}
     ${q.type==='short'?`<p>الإجابة النموذجية: <b>${esc(q.correct)}</b></p>`:''}
@@ -781,7 +892,7 @@ function exportQBankHtml(bankList, tName){
   if(!confirm(`هل تريد حفظ نسخة احتياطية كاملة لبنك الأسئلة (${bankList.length} سؤال) على جهازك؟`)) return;
   const payload = btoa(unescape(encodeURIComponent(JSON.stringify(bankList))));
   const qPreview = bankList.map((q,i)=>`<div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:12px;padding:14px;margin:10px 0">
-    <b>س${i+1} (${q.points} درجة): ${fmt(q.text)}</b>
+    <b>س${i+1} (${q.points} درجة): ${qHtml(q)}</b>
     ${q.options?`<ul>${q.options.map((o,idx)=>`<li>${fmt(o)} ${(q.type==='mcq'?q.correct===idx:(q.correct||[]).includes(idx))?'✅':''}</li>`).join('')}</ul>`:''}
     ${q.type==='tf'?`<p>الإجابة: <b>${q.correct===0?'صح':'خطأ'}</b></p>`:''}
     ${q.type==='short'?`<p>الإجابة النموذجية: <b>${esc(q.correct)}</b></p>`:''}
@@ -833,7 +944,7 @@ async function previewExam(id){
       <div class="row between" style="margin-bottom:10px"><span class="badge b-purp">👁️ وضع معاينة المعلم (لا تُحفظ بيانات)</span><button class="btn sm" id="clP">✕ إغلاق المعاينة</button></div>
       <div class="row between"><span class="badge b-info">سؤال ${idx+1} من ${qs.length}</span><span class="badge b-warn">${q.points} درجة</span></div>
       ${q.img?`<img src="${esc(q.img)}" style="max-width:100%;max-height:220px;border-radius:12px;margin-top:10px">`:''}
-      <h2 style="margin:12px 0">${fmt(q.text)}</h2>${inp}
+      ${qTitleHtml(q,12)}${inp}
       <div class="row between" style="margin-top:16px">
         ${idx>0?'<button class="btn sm" id="pPrev">→ السابق</button>':'<span></span>'}
         ${idx<qs.length-1?'<button class="btn pri sm" id="pNext">التالي ←</button>':'<button class="btn ok sm" id="clP2">✔ إنهاء المعاينة</button>'}
@@ -1120,7 +1231,7 @@ async function builder(id){
         </div>
       </div>
       ${bankList.length ? bankList.map((bq,i)=>`<div class="qc row between">
-        <div style="max-width:74%"><b>${fmt(bq.text)}</b><div class="mut">${QT[bq.type]} | ${bq.points} درجة</div></div>
+        <div style="max-width:74%"><b>${qHtml(bq)}</b><div class="mut">${QT[bq.type]} | ${bq.points} درجة</div></div>
         <div class="row">
           <button class="btn pri sm" data-impb="${i}">＋ إضافة</button>
           <button class="btn bad sm" data-delb="${bq.id}">🗑️</button>
@@ -1173,6 +1284,7 @@ async function builder(id){
           <div><label>وقت إغلاق الدخول التلقائي</label><input type="datetime-local" id="closeAtIn" value="${toLocalInput(M.closeAt)}"></div>
         </div>
         <div class="mut" style="font-size:12.5px;margin-top:6px">يُفتح الاختبار تلقائياً عند وقت الفتح دون أن تفتح لوحتك، ويُمنع دخول الطلاب الجدد بعد وقت الإغلاق (ومن بدأ قبله يكمل وقته). عند الجدولة يُولَّد كود دخول ثابت يظهر لك في صفحة الاختبار. اترك الحقلين فارغين لإلغاء الجدولة.</div>
+        <div class="policy-alert" style="margin-top:8px">📌 بعد حفظ اختبار مجدول: ستجد رابط الاختبار والباركود وكود الدخول الثابت من لوحة الاختبارات ← زر <b>▶ بدء الاختبار</b> على بطاقة الاختبار (يظهر قبل وقت الفتح أيضاً). وسنعرض لك نافذة تفتح الصفحة مباشرة بعد الحفظ.</div>
       </div>
       <div class="row" style="margin-top:14px">${[['shuffleQ','ترتيب عشوائي للأسئلة'],['shuffleO','ترتيب عشوائي للخيارات'],['allowBack','السماح بالرجوع للأسئلة السابقة'],['showScore','إظهار الدرجة وشهادة الاجتياز للطالب'],['oneEntry','🔐 دخول مرة واحدة لكل جهاز: يمنع الطالب من الدخول مجدداً بتغيير الرقم الجامعي بعد مخالفة أو خروج']].map(c=>`<label class="row" style="margin:0;cursor:pointer"><input type="checkbox" style="width:auto;margin:0" data-f="${c[0]}" ${M[c[0]]?'checked':''}> ${c[1]}</label>`).join('')}</div>
       
@@ -1269,6 +1381,7 @@ async function builder(id){
         if(M.restrictStudents && !M.allowedList.length) throw new Error('فعّلت خيار تقييد الدخول، يرجى رفع ملف Excel أو Word بأسماء وأرقام الطلاب أولاً');
         if(M.geofence.enabled && (!M.geofence.lat || !M.geofence.lng)) throw new Error('فعّلت تحديد الموقع الجغرافي، يرجى الضغط على زر (التقاط موقع القاعة الحالي تلقائياً) قبل الحفظ');
         if(M.openAt && M.closeAt && M.closeAt <= M.openAt) throw new Error('وقت الإغلاق يجب أن يكون بعد وقت الفتح');
+        M.questions.forEach(q=>{ if(q.rich){ q.rich=richSafe(q.rich); q.text=richToText(q.rich); if(!q.text.trim()&&!/<(ul|ol)/.test(q.rich)) q.rich=''; } });
         const eid = id || rid(6);
         const now = Date.now();
         const data = {...M, id:eid, owner:M.owner||curT.id, open:M.open||false, created:M.created||now, lastUsed:now};
@@ -1277,6 +1390,13 @@ async function builder(id){
         await fb(`exams/${eid}`, 'PUT', data);
         toast('تم حفظ الاختبار بنجاح — ننصحك بعمل تصدير HTML لحفظ نسخة احتياطية على جهازك');
         dash();
+        if(data.openAt && data.openAt > Date.now()){
+          const mm=document.createElement('div'); mm.className='modal';
+          mm.innerHTML=`<div style="max-width:480px;text-align:center"><h2>✅ تم حفظ الاختبار المجدول</h2><p style="line-height:1.9">رابط الاختبار والباركود وكود الدخول الثابت موجودون في صفحة <b>▶ بدء الاختبار</b> (من بطاقة الاختبار في لوحتك). يمكنك مشاركتهم مع الطلاب من الآن، ولن يدخل أحد قبل وقت الفتح.</p><div class="row" style="justify-content:center;gap:8px"><button class="btn" id="mmGo">🔗 فتح صفحة الرابط والباركود الآن</button><button class="btn sec" id="mmX">رجوع</button></div></div>`;
+          document.body.appendChild(mm);
+          mm.querySelector('#mmX').onclick=()=>mm.remove();
+          mm.querySelector('#mmGo').onclick=()=>{mm.remove();live(eid)};
+        }
       }catch(e){toast(e.message)}
     };
   };
@@ -1286,20 +1406,16 @@ async function builder(id){
     if(q.type==='tf')ed=`<div class="row" style="margin-top:8px">${['صح','خطأ'].map((l,k)=>`<label class="row" style="margin:0"><input type="radio" name="tf${i}" style="width:auto;margin:0" data-ok="${i}:${k}" ${q.correct===k?'checked':''}> ${l}</label>`).join('')}</div>`;
     if(q.type==='short')ed=`<label>الإجابة النموذجية الصحيحة</label><input data-sh="${i}" value="${esc(q.correct)}">`;
     return `<div class="qc"><div class="row between"><b>سؤال ${i+1} <span class="badge b-info">${QT[q.type]}</span></b><div class="row"><label style="margin:0">الدرجة</label><input type="number" min="1" style="width:68px;margin:0" data-pt="${i}" value="${q.points}"><button class="btn sm" data-svb="${i}" title="حفظ في بنك الأسئلة الشخصي الدائم">⭐ حفظ بالبنك</button>${i?`<button class="btn sm" data-mv="${i}:-1">↑</button>`:''}${i<M.questions.length-1?`<button class="btn sm" data-mv="${i}:1">↓</button>`:''}<button class="btn bad sm" data-dq="${i}">حذف</button></div></div>
-    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:8px 0 4px">
-      <span class="mut" style="font-size:12.5px">تنسيق (حدّد الكلمة ثم اضغط):</span>
-      ${[['r','#dc2626','أحمر'],['b','#2563eb','أزرق'],['g','#16a34a','أخضر'],['o','#ea580c','برتقالي'],['p','#7c3aed','بنفسجي']].map(c=>`<button type="button" class="btn sm" data-fc="${c[0]}" data-fq="${i}" title="${c[2]}" style="background:${c[1]};color:#fff;min-width:34px;padding:4px 10px">A</button>`).join('')}
-      <button type="button" class="btn sm" data-fc="clear" data-fq="${i}" title="إزالة اللون من النص المحدد">✖ لون</button>
-      <button type="button" class="btn sm" data-fc="nl" data-fq="${i}" title="إدراج سطر جديد عند المؤشر">↵ سطر جديد</button>
-    </div>
-    <textarea data-qt="${i}" placeholder="اكتب نص السؤال هنا..." style="min-height:60px">${esc(q.text)}</textarea>
-    <div class="mut" data-pv="${i}" style="${/\{\{|\n/.test(q.text||'')?'':'display:none;'}background:var(--card2);border:1px dashed var(--bd);border-radius:10px;padding:8px 12px;margin:4px 0;font-size:15px;color:inherit">${fmt(q.text||'')}</div>
+    ${rqToolbar(i)}
+    <div class="rq-ed" contenteditable="true" dir="auto" data-rq="${i}" data-ph="اكتب نص السؤال هنا..." spellcheck="false">${q.rich?richSafe(q.rich):fmt(q.text||'')}</div>
     <input data-qi="${i}" value="${esc(q.img||'')}" placeholder="🖼️ رابط صورة توضيحية للسؤال (اختياري)..." style="font-size:13px;padding:8px 12px">
+    ${(q.type==='mcq'||q.type==='multi')?miniTb(i):''}
     ${ed}</div>`;
   };
-  app.oninput=e=>{const d=e.target.dataset;if(d.f&&e.target.type!=='checkbox')M[d.f]=['duration','rotate','qTimer','joinCutoff'].includes(d.f)?+e.target.value:e.target.value;if(d.qt!==undefined)M.questions[d.qt].text=e.target.value;if(d.qi!==undefined)M.questions[d.qi].img=e.target.value;if(d.pt!==undefined)M.questions[d.pt].points=+e.target.value||1;if(d.sh!==undefined)M.questions[d.sh].correct=e.target.value;if(d.op){const[i,k]=d.op.split(':');M.questions[i].options[k]=e.target.value}};
-  app.onchange=e=>{const d=e.target.dataset;if(d.f&&e.target.type==='checkbox'){M[d.f]=e.target.checked;if(d.f==='restrictStudents')draw();}if(d.ok){const[i,k]=d.ok.split(':').map(Number),q=M.questions[i];if(q.type==='multi'){q.correct=e.target.checked?[...new Set([...q.correct,k])]:q.correct.filter(x=>x!==k)}else q.correct=k}};
+  app.oninput=e=>{const d=e.target.dataset;if(d.f&&e.target.type!=='checkbox')M[d.f]=['duration','rotate','qTimer','joinCutoff'].includes(d.f)?+e.target.value:e.target.value;if(d.rq!==undefined){const q=M.questions[d.rq];q.rich=richSafe(e.target.innerHTML);q.text=richToText(q.rich);if(!q.text.trim()&&!/<(ul|ol)/.test(q.rich)){q.rich='';}return}if(d.qt!==undefined)M.questions[d.qt].text=e.target.value;if(d.qi!==undefined)M.questions[d.qi].img=e.target.value;if(d.pt!==undefined)M.questions[d.pt].points=+e.target.value||1;if(d.sh!==undefined)M.questions[d.sh].correct=e.target.value;if(d.op){const[i,k]=d.op.split(':');M.questions[i].options[k]=e.target.value}};
+  app.onchange=e=>{const d=e.target.dataset;if(d.rqsel){const v=e.target.value;if(v){rqCmd(d.rqsel==='font'?'fontName':'fontSize',v,+d.fq)}e.target.value='';return}if(d.f&&e.target.type==='checkbox'){M[d.f]=e.target.checked;if(d.f==='restrictStudents')draw();}if(d.ok){const[i,k]=d.ok.split(':').map(Number),q=M.questions[i];if(q.type==='multi'){q.correct=e.target.checked?[...new Set([...q.correct,k])]:q.correct.filter(x=>x!==k)}else q.correct=k}};
   app.onclick=async e=>{const d=e.target.dataset;
+    if(d.rc){rqCmd(d.rc,d.rv,+d.fq);return}
     if(d.fc){fmtApply(d.fc,+d.fq);return}
     if(d.add){M.questions.push(mk(d.add));draw()}
     if(d.ao!==undefined){M.questions[d.ao].options.push('');draw()}
@@ -1463,7 +1579,7 @@ async function results(id){
     <h2>⚠️ الأسئلة الشائعة غير الصائبة (نسبة الإجابة الصحيحة أقل من 60%)</h2>
     ${hardQuestions.length ? hardQuestions.map(q=>`
       <div class="card-soft row between" style="margin-bottom:8px">
-        <div style="max-width:75%"><b>${fmt(q.text)}</b></div>
+        <div style="max-width:75%"><b>${qHtml(q)}</b></div>
         <div><span class="badge b-bad">الإجابات الصحيحة: ${q.correctCount} / ${q.total} (${q.ratio}%)</span></div>
       </div>`).join('') : '<p class="mut">ممتاز! لا توجد أسئلة ذات نسبة خطأ مرتفعة حتى الآن.</p>'}
   </div>
@@ -1565,7 +1681,7 @@ async function results(id){
       const a=atts[+d.v], m=document.createElement('div'); m.className='modal';
       m.innerHTML=`<div><div class="row between"><h2>إجابات الطالب: ${esc(a.name)}</h2><button class="btn sm" id="cl">✕</button></div>
         ${a.lastViolation?`<p class="badge b-bad" style="margin:8px 0">سبب القفل: ${esc(a.lastViolation)}</p>`:''}
-        ${qs.map((q,k)=>`<div class="qc"><b>س${k+1}: ${fmt(q.text)}</b><p class="mut" style="margin:6px 0">إجابة الطالب: ${esc(fmtAns(q,a.answers?.[q.id]))}</p>
+        ${qs.map((q,k)=>`<div class="qc"><b>س${k+1}: ${qHtml(q)}</b><p class="mut" style="margin:6px 0">إجابة الطالب: ${esc(fmtAns(q,a.answers?.[q.id]))}</p>
         <div class="row"><label style="margin:0">الدرجة (من ${q.points}):</label><input type="number" step="0.5" min="0" max="${q.points}" style="width:85px;margin:0" data-g="${q.id}" value="${a.graded?.[q.id]??0}"></div></div>`).join('')}
         <button class="btn pri" id="sg" style="width:100%">حفظ التعديل</button></div>`;
       document.body.appendChild(m);$('#cl').onclick=()=>m.remove();
@@ -2435,7 +2551,7 @@ function startExam(ex, att, camStream=null, audioStream=null){
     <div class="card">
       <div class="row between"><span class="badge b-info">سؤال ${S.idx+1} من ${att.order.length}</span><span class="badge b-warn">${q.points} درجة</span></div>
       ${q.img?`<div class="center" style="margin-top:12px"><img src="${esc(q.img)}" style="max-width:100%;max-height:260px;border-radius:14px;border:1px solid var(--bd)"></div>`:''}
-      <h2 style="margin:14px 0">${fmt(q.text)}</h2>${inp}
+      ${qTitleHtml(q,14)}${inp}
       <div class="row between" style="margin-top:18px">
         ${ex.allowBack&&!ex.qTimer&&S.idx>0?'<button class="btn" id="pv">→ السابق</button>':'<span></span>'}
         ${S.idx<att.order.length-1?'<button class="btn pri" id="nx">التالي ←</button>':'<button class="btn ok" id="sb">✔ تسليم الاختبار</button>'}
