@@ -999,7 +999,24 @@ async function dash(){
     await auth.signOut().catch(()=>{}); saveT(null);
     return show('<div class="card center" style="padding:40px"><div class="big">🚫</div><h2>تم إيقاف هذا الحساب من قِبل إدارة المنصة</h2></div>', 'home');
   }
-  const all = await fb(`exams?${qEq('owner', curT.id)}`) || {};
+  // الجلسة: إن اختلفت هوية جلسة Firebase عن حساب المعلم المحفوظ نطلب إعادة الدخول بدل الانتظار اللانهائي
+  if(!impTeacher && auth.currentUser && auth.currentUser.uid !== curT.id){
+    show(`<div class="card center" style="padding:36px"><div class="big">🔐</div><h2>انتهت جلسة الدخول</h2><p class="mut">سجّل الدخول من جديد لعرض اختباراتك.</p><div class="row" style="justify-content:center"><button class="btn pri" id="dRelog">تسجيل الدخول من جديد</button></div></div>`, 'teacher');
+    $('#dRelog').onclick = async () => { await auth.signOut().catch(()=>{}); saveT(null); tAuth(); };
+    return;
+  }
+  let all;
+  try{
+    all = await Promise.race([
+      fb(`exams?${qEq('owner', curT.id)}`),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('انتهت مهلة الاتصال بقاعدة البيانات')), 20000))
+    ]) || {};
+  }catch(err){
+    show(`<div class="card center" style="padding:36px"><div class="big">⚠️</div><h2>تعذر تحميل اختباراتك</h2><p class="mut">${esc(err.message || 'خطأ غير معروف')}</p><p class="mut" style="font-size:12.5px">الحساب: ${esc(curT.email)} — المعرّف: <code>${esc(curT.id)}</code></p><div class="row" style="justify-content:center"><button class="btn pri" id="dRetry">🔄 إعادة المحاولة</button><button class="btn" id="dRelog">تسجيل الخروج وإعادة الدخول</button></div></div>`, 'teacher');
+    $('#dRetry').onclick = () => dash();
+    $('#dRelog').onclick = async () => { await auth.signOut().catch(()=>{}); saveT(null); home(); };
+    return;
+  }
   const myExams = Object.values(all).filter(x => x && x.owner === curT.id);
   const now = Date.now();
   let autoDeletedCount = 0;
@@ -1062,7 +1079,7 @@ async function dash(){
         <button class="btn sm" onclick="builder('${e.id}')">✏️ تعديل</button>
         <button class="btn sm" data-exp="${e.id}">📥 HTML</button>
         <button class="btn bad sm" onclick="delEx('${e.id}')">🗑️</button>
-      </div></div></div>`).join(''):'<div class="card center mut" style="padding:40px">لا توجد اختبارات مطابقة للبحث الحالي.</div>'}</div>`, 'teacher');
+      </div></div></div>`).join(''):`<div class="card center mut" style="padding:40px">لا توجد اختبارات مطابقة للبحث الحالي.${list.length ? '' : `<div style="font-size:12.5px;margin-top:10px">الحساب الحالي: ${esc(curT.email)} — المعرّف: <code>${esc(curT.id)}</code><br>إن كانت اختباراتك قد أُنشئت بحساب آخر فسجّل الدخول به.</div>`}</div>`}</div>`, 'teacher');
     document.querySelectorAll('[data-exp]').forEach(b => b.onclick = () => {
       const ex = list.find(x => x.id === b.dataset.exp);
       if(ex) exportExamHtml(ex);
