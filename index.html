@@ -188,6 +188,26 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0)
 const rid = (n=6) => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => b.toString(36)[0] || 'x').join('').slice(0,n).toUpperCase();
 const shuffle = a => { a=[...a]; for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]} return a; };
 const fmtTime = s => `${String(Math.floor(s/60)).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;
+/* ===== الكشف في مسار منفصل: rosters/{exam}/{key} = [items] ، و _noid للأسماء بدون رقم ===== */
+const rKey = sid => { const k = normSid(sid).replace(/[.$#\[\]\/]/g, c => '%' + c.charCodeAt(0).toString(16)); return k || null; };
+async function rosterSave(eid, list){
+  list = Array.isArray(list) ? list : [];
+  if(!list.length){ await fb(`rosters/${eid}`, 'DELETE').catch(()=>{}); return; }
+  const obj = {};
+  list.forEach(it => {
+    const k = it && it.sid ? rKey(it.sid) : null;
+    const key = k || '_noid';
+    (obj[key] = obj[key] || []).push(it);
+  });
+  await fb(`rosters/${eid}`, 'PUT', obj);
+}
+async function rosterLoadAll(eid){
+  const o = await fb(`rosters/${eid}`) || {};
+  const out = [];
+  Object.keys(o).forEach(k => { const v = o[k]; (Array.isArray(v) ? v : Object.values(v || {})).forEach(it => it && out.push(it)); });
+  return out;
+}
+const rosterCnt = e => e.rosterV === 2 ? (Number(e.rosterCount) || 0) : (e.allowedList || []).length;
 const normSid = s => String(s||'').trim().replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).toLowerCase();
 const attKey = sid => 's' + Array.from(normSid(sid).slice(0,50)).map(c => /[a-z0-9_-]/.test(c) ? c : '~' + c.codePointAt(0).toString(16) + '~').join('');
 const qEq = (field, val) => `orderBy=${encodeURIComponent(JSON.stringify(field))}&equalTo=${encodeURIComponent(JSON.stringify(val))}`;
@@ -844,9 +864,11 @@ function tAuth(mode='login'){
   };
 }
 /* ============== تصدير واستيراد الاختبار وبنك الأسئلة (HTML Backup) ============== */
-function exportExamHtml(ex){
+async function exportExamHtml(ex){
   if(!confirm('هل تريد حفظ نسخة من هذا الاختبار على جهازك؟')) return;
   const cleanEx = {...ex};
+  if(ex.rosterV === 2 && ex.restrictStudents){ try{ cleanEx.allowedList = await rosterLoadAll(ex.id); }catch{ return toast('تعذّر تحميل كشف الطلاب لتضمينه في النسخة، حاول مرة أخرى'); } }
+  delete cleanEx.rosterV; delete cleanEx.rosterCount; delete cleanEx.rosterNoId;
   delete cleanEx.owner; delete cleanEx.open; delete cleanEx.code; delete cleanEx.codeAt; delete cleanEx.openAt; delete cleanEx.closeAt; delete cleanEx.schedOff; delete cleanEx.openedAt;
   const payload = btoa(unescape(encodeURIComponent(JSON.stringify(cleanEx))));
   const qPreview = (ex.questions||[]).map((q,i)=>`<div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:12px;padding:14px;margin:10px 0">
@@ -882,6 +904,12 @@ async function importExamHtml(file){
     const newId = rid(6);
     const now = Date.now();
     const restored = {...parsed, id:newId, owner:curT.id, open:false, created:now, lastUsed:now};
+    const impList = Array.isArray(restored.allowedList) ? restored.allowedList : [];
+    delete restored.rosterV; delete restored.rosterCount; delete restored.rosterNoId;
+    if(restored.restrictStudents && impList.length){
+      await rosterSave(newId, impList);
+      delete restored.allowedList; restored.rosterV = 2; restored.rosterCount = impList.length; restored.rosterNoId = impList.filter(it => !it.sid).length;
+    }
     await fb(`exams/${newId}`, 'PUT', restored);
     toast(`تم استيراد الاختبار "${restored.title}" بنجاح!`);
     dash();
@@ -982,6 +1010,7 @@ async function dash(){
       await fb(`attempts/${e.id}`, 'DELETE').catch(()=>{});
       await fb(`attemptsMeta/${e.id}`, 'DELETE').catch(()=>{});
       await fb(`deviceLocks/${e.id}`, 'DELETE').catch(()=>{});
+      await fb(`rosters/${e.id}`, 'DELETE').catch(()=>{});
       await fb(`exams/${e.id}`, 'DELETE').catch(()=>{});
       autoDeletedCount++;
     } else {
@@ -1020,7 +1049,7 @@ async function dash(){
           <span class="badge b-info">${(e.questions||[]).length} سؤال</span>
           <span class="badge b-purp">${e.duration} دقيقة</span>
           ${e.qTimer>0?`<span class="badge b-warn">⏱️ ${e.qTimer} ث/سؤال</span>`:''}
-          ${e.restrictStudents?`<span class="badge b-ok">🔒 كشف (${(e.allowedList||[]).length} طالب)</span>`:''}
+          ${e.restrictStudents?`<span class="badge b-ok">🔒 كشف (${rosterCnt(e)} طالب)</span>`:''}
           ${e.geofence?.enabled?`<span class="badge b-info">📍 نطاق (${(e.geofence.baseRadius||30)+(e.geofence.extraRadius||0)}م)</span>`:''}
           ${e.antiCam?`<span class="badge b-purp">📷 كاميرا</span>`:''}
           ${e.antiAudio?`<span class="badge b-purp">🎙️ صوت</span>`:''}
@@ -1065,6 +1094,7 @@ async function delEx(id){
   await fb(`attempts/${id}`,'DELETE');
   await fb(`attemptsMeta/${id}`,'DELETE').catch(()=>{});
   await fb(`deviceLocks/${id}`, 'DELETE').catch(()=>{});
+  await fb(`rosters/${id}`, 'DELETE').catch(()=>{});
   await fb(`exams/${id}`,'DELETE');
   toast('تم حذف الاختبار (بنك الأسئلة الشخصي محفوظ بأمان)');
   dash();
@@ -1076,6 +1106,8 @@ async function builder(id){
   let M = id ? await fb(`exams/${id}`) : {title:'',desc:'',duration:30,qTimer:0,shuffleQ:true,shuffleO:true,allowBack:false,showScore:false,rotate:45,restrictStudents:false,allowedList:[],antiCam:false,antiAudio:false,geofence:{enabled:false,lat:null,lng:null,baseRadius:30,extraRadius:0},questions:[]};
   M.questions = M.questions || [];
   M.allowedList = M.allowedList || [];
+  if(id && M.rosterV === 2 && M.restrictStudents){ try{ M.allowedList = await rosterLoadAll(id); }catch(e){ toast('تعذّر تحميل كشف الطلاب: ' + e.message); } }
+  const origRosterLen = M.allowedList.length;
   M.joinCutoff = Number(M.joinCutoff) || 0;
   M.openAt = Number(M.openAt) || 0;
   M.closeAt = Number(M.closeAt) || 0;
@@ -1387,6 +1419,11 @@ async function builder(id){
         const data = {...M, id:eid, owner:M.owner||curT.id, open:M.open||false, created:M.created||now, lastUsed:now};
         if((M.openAt || M.closeAt) && !data.code) data.code = String(10000000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 90000000));
         if(M.openAt !== origOpenAt) data.schedOff = false;
+        const rosterList = M.restrictStudents ? (M.allowedList || []) : [];
+        await rosterSave(eid, rosterList);
+        delete data.allowedList;
+        data.rosterV = 2; data.rosterCount = rosterList.length;
+        data.rosterNoId = rosterList.filter(it => !it.sid).length;
         await fb(`exams/${eid}`, 'PUT', data);
         toast('تم حفظ الاختبار بنجاح — ننصحك بعمل تصدير HTML لحفظ نسخة احتياطية على جهازك');
         dash();
@@ -1444,7 +1481,7 @@ async function live(id){
     const u = `${location.origin}${location.pathname}?c=${ex.code||''}`;
     show(`<div class="row between" style="margin-bottom:12px"><h1>📡 الاختبار: ${esc(ex.title)}</h1><div class="row"><button class="btn" onclick="results('${id}')">📊 النتائج</button><button class="btn" id="bk">→ رجوع</button></div></div>
     <div class="card center"><span class="badge ${on?'b-ok':'b-bad'}">${on?'الاختبار مفتوح للطلاب الآن':'الاختبار مغلق'}</span>
-      ${ex.restrictStudents?` <span class="badge b-purp">🔒 الدخول مقيّد بالكشف (${(ex.allowedList||[]).length} طالب)</span>`:''}
+      ${ex.restrictStudents?` <span class="badge b-purp">🔒 الدخول مقيّد بالكشف (${rosterCnt(ex)} طالب)</span>`:''}
       ${ex.geofence?.enabled?` <span class="badge b-info">📍 نطاق القاعة: ${(ex.geofence.baseRadius||30)+(ex.geofence.extraRadius||0)} متر</span>`:''}
       ${ex.antiCam?` <span class="badge b-purp">📷 رصد الكاميرا مفعّل</span>`:''}
       ${ex.antiAudio?` <span class="badge b-purp">🎙️ رصد الصوت مفعّل</span>`:''}
@@ -1524,6 +1561,9 @@ async function results(id){
   const p1 = (gDist['ممتاز']/totG)*100, p2 = p1+(gDist['جيد جداً']/totG)*100, p3 = p2+(gDist['جيد']/totG)*100, p4 = p3+(gDist['مقبول']/totG)*100;
   const donutGrad = count ? `conic-gradient(#10b981 0% ${p1}%, #0ea5e9 ${p1}% ${p2}%, #8b5cf6 ${p2}% ${p3}%, #f59e0b ${p3}% ${p4}%, #ef4444 ${p4}% 100%)` : 'conic-gradient(#cbd5e1 0% 100%)';
   let absentees = [];
+  if(ex.restrictStudents){
+    if(ex.rosterV === 2){ try{ ex.allowedList = await rosterLoadAll(id); }catch{ ex.allowedList = []; } }
+  }
   if(ex.restrictStudents && Array.isArray(ex.allowedList)){
     const attendedSids = new Set(atts.map(a => normSid(a.sid)));
     absentees = ex.allowedList.filter(item => item.sid && !attendedSids.has(normSid(item.sid)));
@@ -2034,6 +2074,7 @@ async function rootDeleteTeacher(tid, tName){
     await fb(`attempts/${e.id}`, 'DELETE').catch(()=>{});
     await fb(`attemptsMeta/${e.id}`, 'DELETE').catch(()=>{});
     await fb(`deviceLocks/${e.id}`, 'DELETE').catch(()=>{});
+    await fb(`rosters/${e.id}`, 'DELETE').catch(()=>{});
   }
   await fb(`qbank/${tid}`, 'DELETE').catch(()=>{});
   await fb(`teachers/${tid}`, 'DELETE').catch(()=>{});
@@ -2074,6 +2115,7 @@ async function rootDelExam(eid){
   await fb(`attempts/${eid}`, 'DELETE');
   await fb(`attemptsMeta/${eid}`, 'DELETE').catch(()=>{});
   await fb(`deviceLocks/${eid}`, 'DELETE').catch(()=>{});
+  await fb(`rosters/${eid}`, 'DELETE').catch(()=>{});
   toast('تم حذف الاختبار');
   rootPanel();
 }
@@ -2132,22 +2174,40 @@ function sJoin(pc=''){
         try{ prevAtt = await fb(`attempts/${ex.id}/${attKey(sid)}`); }catch{ prevAtt = true; }
         if(!prevAtt) return toast(`⛔ انتهت مهلة الدخول لهذا الاختبار (${ex.joinCutoff} دقيقة من بدايته). لا يمكن للطلاب الجدد الدخول الآن، راجع معلمك.`);
       }
-      if(ex.restrictStudents && Array.isArray(ex.allowedList) && ex.allowedList.length > 0){
-        const sNorm = normSid(sid);
-        let wlItem = ex.allowedList.find(item => item.sid && normSid(item.sid) === sNorm) || null;
-        if(!wlItem) wlItem = ex.allowedList.find(item => !item.sid && item.name && nameMatches(name, item.name)) || null;
-        if(!wlItem){
+      if(ex.restrictStudents && ((ex.rosterV === 2 && Number(ex.rosterCount) > 0) || (Array.isArray(ex.allowedList) && ex.allowedList.length > 0))){
+        let cands = [];
+        if(ex.rosterV === 2){
+          const rk = rKey(sid);
+          let mine = null;
+          if(rk){ try{ mine = await fb(`rosters/${ex.id}/${rk}`); }catch{ return toast('تعذّر التحقق من الكشف الآن، حاول مرة أخرى'); } }
+          cands = mine ? (Array.isArray(mine) ? mine : Object.values(mine)) : [];
+          if(!cands.length && Number(ex.rosterNoId) > 0){
+            let nl = null;
+            try{ nl = await fb(`rosters/${ex.id}/_noid`); }catch{ return toast('تعذّر التحقق من الكشف الآن، حاول مرة أخرى'); }
+            cands = (nl ? (Array.isArray(nl) ? nl : Object.values(nl)) : []).filter(item => item && item.name && nameMatches(name, item.name));
+          }
+        }else{
+          const sNorm = normSid(sid);
+          cands = ex.allowedList.filter(item => item.sid && normSid(item.sid) === sNorm);
+          if(!cands.length) cands = ex.allowedList.filter(item => !item.sid && item.name && nameMatches(name, item.name));
+        }
+        if(!cands.length){
           return toast('⛔ عذراً، رقمك الجامعي غير مدرج في قائمة الطلاب المسموح لهم بدخول هذا الاختبار. راجع معلمك.');
         }
-        if(wlItem.nh){
-          const nidNorm = normNid(nidIn);
-          if(nidNorm.length !== 14) return toast('⛔ أدخل الرقم القومي المكوّن من 14 رقماً.');
-          const hh = await hashNid(nidNorm, sid);
-          if(hh !== wlItem.nh) return toast('⛔ بيانات الدخول غير مطابقة للكشف. تأكد من الرقم الجامعي والرقم القومي.');
+        let lastErr = '', okItem = null;
+        for(const wlItem of cands){
+          if(wlItem.nh){
+            const nidNorm = normNid(nidIn);
+            if(nidNorm.length !== 14){ lastErr = '⛔ أدخل الرقم القومي المكوّن من 14 رقماً.'; continue; }
+            const hh = await hashNid(nidNorm, sid);
+            if(hh !== wlItem.nh){ lastErr = '⛔ بيانات الدخول غير مطابقة للكشف. تأكد من الرقم الجامعي والرقم القومي.'; continue; }
+          }
+          if(wlItem.name && !nameMatches(name, wlItem.name)){
+            lastErr = '⛔ الاسم المكتوب لا يطابق الاسم المسجل في الكشف. اكتب اسمك كما هو في كشف الجامعة (يكفي اسمان على الأقل).'; continue;
+          }
+          okItem = wlItem; break;
         }
-        if(wlItem.name && !nameMatches(name, wlItem.name)){
-          return toast('⛔ الاسم المكتوب لا يطابق الاسم المسجل في الكشف. اكتب اسمك كما هو في كشف الجامعة (يكفي اسمان على الأقل).');
-        }
+        if(!okItem) return toast(lastErr);
       }
       // التحقق من الموقع الجغرافي للقاعة إذا كان المعلم قد فعّله
       if(ex.geofence && ex.geofence.enabled){
