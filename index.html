@@ -199,12 +199,39 @@ async function rosterSave(eid, list){
     const key = k || '_noid';
     (obj[key] = obj[key] || []).push(it);
   });
+  list.forEach(it => {
+    const k = it && it.sid ? rKey(it.sid) : null, k2 = it && it.serial ? rKey(it.serial) : null;
+    if(k && k2 && k2 !== k && k2 !== '_noid') (obj[k2] = obj[k2] || []).push({r:k});
+  });
   await fb(`rosters/${eid}`, 'PUT', obj);
 }
 async function rosterLoadAll(eid){
   const o = await fb(`rosters/${eid}`) || {};
   const out = [];
-  Object.keys(o).forEach(k => { const v = o[k]; (Array.isArray(v) ? v : Object.values(v || {})).forEach(it => it && out.push(it)); });
+  Object.keys(o).forEach(k => { const v = o[k]; (Array.isArray(v) ? v : Object.values(v || {})).forEach(it => it && !it.r && out.push(it)); });
+  return out;
+}
+async function rosterFind(ex, sid, name){
+  const toArr = v => v ? (Array.isArray(v) ? v : Object.values(v)) : [];
+  let out = [];
+  if(ex.rosterV === 2){
+    const rk = rKey(sid);
+    if(rk && rk !== '_noid'){
+      const mine = toArr(await fb(`rosters/${ex.id}/${rk}`));
+      for(const it of mine){
+        if(!it) continue;
+        if(it.r){ toArr(await fb(`rosters/${ex.id}/${it.r}`)).forEach(x => x && !x.r && out.push(x)); }
+        else out.push(it);
+      }
+    }
+    if(!out.length && Number(ex.rosterNoId) > 0){
+      out = toArr(await fb(`rosters/${ex.id}/_noid`)).filter(item => item && item.name && nameMatches(name, item.name));
+    }
+  }else{
+    const sNorm = normSid(sid);
+    out = (ex.allowedList || []).filter(item => (item.sid && normSid(item.sid) === sNorm) || (item.serial && normSid(item.serial) === sNorm));
+    if(!out.length) out = (ex.allowedList || []).filter(item => !item.sid && item.name && nameMatches(name, item.name));
+  }
   return out;
 }
 const rosterCnt = e => e.rosterV === 2 ? (Number(e.rosterCount) || 0) : (e.allowedList || []).length;
@@ -1167,25 +1194,28 @@ async function builder(id){
     }
     return {sid, name: texts.join(' '), serial, nid};
   };
+  let wlWarn = '';
   const parseStudentFile = async (file) => {
     try{
       const ext = file.name.split('.').pop().toLowerCase();
       let extracted = [];
+      const skippedRows = [];
       if(ext === 'xlsx' || ext === 'xls' || ext === 'csv'){
         const buf = await file.arrayBuffer();
         const wb = XLSX.read(buf, {type:'array'});
         const ws = wb.Sheets[wb.SheetNames[0]];
         const rows = XLSX.utils.sheet_to_json(ws, {header:1});
+        let r0 = 0; try{ r0 = XLSX.utils.decode_range(ws['!ref']).s.r; }catch{}
         rows.forEach((r, idx) => {
           if(!r || !r.length) return;
           const cells = r.map(c => String(c||'').trim()).filter(Boolean);
           if(!cells.length) return;
           if(idx === 0 && /اسم|الرقم|جلوس|كود|name|id/i.test(cells.join(' '))) return;
-          if(cells.length >= 2){
-            extracted.push(splitStudentCells(cells));
-          } else {
-            extracted.push({sid: cells[0], name: ''});
-          }
+          const rowNo = r0 + idx + 1;
+          if(!cells.some(c => /^[\d٠-٩۰-۹]+$/.test(c))){ skippedRows.push(rowNo); return; }
+          const it = cells.length >= 2 ? splitStudentCells(cells) : {sid: cells[0], name: ''};
+          it._r = rowNo;
+          extracted.push(it);
         });
       } else if(ext === 'docx'){
         const buf = await file.arrayBuffer();
@@ -1258,6 +1288,19 @@ async function builder(id){
         delete it.nid;
       }
       M.allowedList = extracted;
+      {
+        const dupOf = key => { const seen = {}, dups = []; extracted.forEach((it, i) => { const v = normSid(it[key] || ''); if(!v) return; if(seen[v] !== undefined) dups.push(`${v} (الصفان ${(extracted[seen[v]]._r || seen[v]+1)} و${(it._r || i+1)})`); else seen[v] = i; }); return dups; };
+        const dS = dupOf('sid'), dC = dupOf('serial');
+        const noName = extracted.filter(it => !it.name).length;
+        const w = [`تم قراءة ${extracted.length} طالب.`];
+        if(dS.length) w.push(`⚠️ مسلسل مكرر (${dS.length}): ${dS.slice(0,8).join('، ')}${dS.length>8?' ...':''}`);
+        if(dC.length) w.push(`⚠️ كود مكرر (${dC.length}): ${dC.slice(0,8).join('، ')}${dC.length>8?' ...':''}`);
+        if(noNid) w.push(`⚠️ ${noNid} طالب بدون رقم قومي صالح (14 رقماً).`);
+        if(noName) w.push(`⚠️ ${noName} طالب بدون اسم.`);
+        if(skippedRows.length) w.push(`ℹ️ تم تجاهل ${skippedRows.length} صف بدون أرقام (عناوين أو ترويسات صفحات) — أرقام الصفوف في Excel: ${skippedRows.slice(0,15).join('، ')}${skippedRows.length>15?' ...':''}`);
+        wlWarn = w.join('\n');
+        extracted.forEach(it => { delete it._r; });
+      }
       toast(`تم استيراد ${extracted.length} طالب بنجاح!` + (noNid ? ` ⚠️ ${noNid} طالب بدون رقم قومي صالح (14 رقماً) — لن يُطلب منهم الرقم القومي` : ' ✔ تم تشفير الأرقام القومية'));
       draw();
     }catch(err){ toast('خطأ في قراءة الملف: ' + err.message); }
@@ -1386,6 +1429,20 @@ async function builder(id){
           🔒 تقييد الدخول بقائمة طلاب محددة (اختياري — يمنع دخول أي طالب غير مدرج بالكشف)
         </label>
         ${M.restrictStudents ? `<div style="margin-top:12px">
+          <div class="policy-alert" style="margin-bottom:10px;line-height:1.9;font-size:13px">
+            <b>📋 تعليمات رفع كشف الطلاب (اقرأها قبل الرفع):</b>
+            <ol style="margin:6px 0 0;padding-inline-start:22px">
+              <li>الملف Excel (.xlsx أو .csv)، وأفضّل ورقة <b>واحدة</b> فقط (المنصة تقرأ أول ورقة فقط).</li>
+              <li>كل طالب في <b>صف مستقل</b>، ولا تترك صفوفاً فارغة في الوسط.</li>
+              <li>الأعمدة: <b>المسلسل، الاسم، الكود (الرقم الجامعي)، الرقم القومي (14 رقماً)</b>، بأي ترتيب. والصف الأول يمكن أن يكون عناوين الأعمدة.</li>
+              <li><b>ممنوع تكرار</b> المسلسل أو الكود بين طالبين.</li>
+              <li>اكتب الاسم كما هو في كشف الجامعة، ولا تضع في خلية الاسم أرقاماً أو حروفاً زائدة.</li>
+              <li>لا تضع أعمدة نصية زائدة (مثل القسم أو الفرقة) لأنها تُضاف للاسم وتفسد المطابقة.</li>
+              <li>الرقم القومي يُحفظ مشفّراً ولا يظهر لأحد بعد الرفع.</li>
+              <li>بعد الرفع راجع قائمة أول 30 طالباً وتأكد أن الأسماء والأرقام صحيحة.</li>
+            </ol>
+          </div>
+          ${wlWarn ? `<div style="background:var(--card);border:1px solid #f59e0b;border-radius:10px;padding:10px 12px;margin-bottom:10px;font-size:13px;font-weight:700;white-space:pre-line">${esc(wlWarn)}</div>` : ''}
           <p class="mut" style="font-size:13px;margin-bottom:8px">ارفع ملف <b>Excel (.xlsx / .csv)</b> أو <b>Word (.docx)</b> أو <b>PDF (.pdf)</b> يحتوي على: (اسم الطالب) و(الرقم الجامعي / رقم الجلوس) و(الرقم القومي المكوّن من 14 رقماً) واختيارياً (الرقم المسلسل):</p>
           <div class="row">
             <label class="btn ok sm" style="margin:0;cursor:pointer">📂 اختيار ملف Excel أو Word أو PDF<input type="file" id="wlFile" accept=".xlsx,.xls,.csv,.docx,.pdf" style="display:none"></label>
@@ -1422,7 +1479,7 @@ async function builder(id){
       if($('#geoRadiusBadge')) $('#geoRadiusBadge').textContent = `النطاق الكلي: ${tot} متر (30م أساسي + ${M.geofence.extraRadius}م إضافي)`;
     };
     if($('#wlFile')) $('#wlFile').onchange = e => { if(e.target.files[0]) parseStudentFile(e.target.files[0]); };
-    if($('#clrWl')) $('#clrWl').onclick = () => { M.allowedList = []; draw(); };
+    if($('#clrWl')) $('#clrWl').onclick = () => { M.allowedList = []; wlWarn = ''; draw(); };
     $('#sv').onclick=async()=>{
       try{
         if(!M.title.trim()) throw new Error('اكتب عنوان الاختبار');
@@ -1595,7 +1652,7 @@ async function results(id){
   });
   const hardQuestions = qStats.filter(q => count > 0 && q.ratio < 60).sort((a,b) => a.ratio - b.ratio);
   const maxBar = Math.max(...Object.values(freq), 1);
-  show(`<div class="row between" style="margin-bottom:12px"><h1>📊 تحليل النتائج والنتائج: ${esc(ex.title)}</h1><div class="row"><button class="btn ok" id="xPass">✅ الناجحون (Excel)</button><button class="btn warn" id="xViol">🚫 المخالفون (Excel)</button><button class="btn pri" id="xAll">📋 كل الطلاب (Excel)</button><button class="btn" id="csv">⬇ CSV</button><button class="btn bad" id="delRes">🗑️ حذف النتائج</button><button class="btn" id="bk">→ رجوع</button></div></div>
+  show(`<div class="row between" style="margin-bottom:12px"><h1>📊 تحليل النتائج والنتائج: ${esc(ex.title)}</h1><div class="row"><button class="btn ok" id="xPass">✅ الناجحون (Excel)</button><button class="btn warn" id="xViol">🚫 المخالفون (Excel)</button><button class="btn pri" id="xAll">📋 كل الطلاب (Excel)</button><button class="btn pri" id="xQA">📑 النتائج مع الأسئلة (Excel)</button><button class="btn" id="csv">⬇ CSV</button><button class="btn bad" id="delRes">🗑️ حذف النتائج</button><button class="btn" id="bk">→ رجوع</button></div></div>
   <div class="grid4" style="margin-bottom:16px">
     <div class="stat-box"><div class="mut">المتوسط الحسابي</div><div class="stat-val">${mean} / ${totalPts}</div><div class="mut">نقطة</div></div>
     <div class="stat-box"><div class="mut">الوسيط (Median)</div><div class="stat-val">${median} / ${totalPts}</div><div class="mut">نقطة</div></div>
@@ -1692,6 +1749,33 @@ async function results(id){
   $('#xAll').onclick = () => {
     if(!atts.length) return toast('لا توجد نتائج لتصديرها');
     downloadXlsx(fname('كل_الطلاب'), 'كل الطلاب', X_HEAD, xRows(byScore(atts)));
+  };
+  $('#xQA').onclick = () => {
+    if(typeof XLSX === 'undefined') return toast('تعذر تحميل مكتبة Excel، تحقق من الاتصال بالإنترنت');
+    if(!atts.length) return toast('لا توجد نتائج لتصديرها');
+    const qTitle = (q, k) => `س${k+1}: ${plainFmt(q.text || '')}`;
+    const corr = q => q.type==='mcq' ? plainFmt((q.options||[])[q.correct] ?? '')
+      : q.type==='multi' ? (q.correct||[]).map(i => plainFmt((q.options||[])[i] ?? '')).join('، ')
+      : q.type==='tf' ? (q.correct===0 ? 'صح' : 'خطأ') : String(q.correct ?? '');
+    const list = byScore(atts);
+    const stTxt = a => a.status==='locked' ? 'مقفل (مخالفة)' : a.status==='submitted' ? gradeRow(a).gi.status : 'لم يسلّم';
+    const baseH = ['م','اسم الطالب','الرقم الجامعي','الدرجة','الدرجة الكلية','النسبة %','الحالة'];
+    const baseV = (a, i) => [i+1, a.name || '', String(a.sid ?? ''), a.score ?? 0, a.total ?? totalPts, gradeRow(a).gi.pct, stTxt(a)];
+    const blanks = n => Array(n).fill('');
+    const h1 = [...baseH, ...qs.map(qTitle)];
+    const modelRow = ['', 'الإجابة النموذجية', '', '', '', '', '', ...qs.map(corr)];
+    const ptsRow = ['', 'درجة السؤال', '', '', '', '', '', ...qs.map(q => q.points)];
+    const rows1 = [modelRow, ptsRow, ...list.map((a, i) => [...baseV(a, i), ...qs.map(q => fmtAns(q, a.answers?.[q.id]))])];
+    const h2 = [...baseH, ...qs.map(qTitle)];
+    const rows2 = [['', 'درجة السؤال', '', '', '', '', '', ...qs.map(q => q.points)],
+      ...list.map((a, i) => [...baseV(a, i), ...qs.map(q => { const g = a.graded?.[q.id]; return g === undefined ? '' : g; })])];
+    const mkWs = (h, r) => { const ws = XLSX.utils.aoa_to_sheet([h, ...r]);
+      ws['!cols'] = h.map((x, i) => ({wch: i < 7 ? (i === 1 ? 26 : 14) : 30})); return ws; };
+    const wb = XLSX.utils.book_new();
+    wb.Workbook = {Views:[{RTL:true}]};
+    XLSX.utils.book_append_sheet(wb, mkWs(h1, rows1), 'إجابات الطلاب');
+    XLSX.utils.book_append_sheet(wb, mkWs(h2, rows2), 'درجة كل سؤال');
+    XLSX.writeFile(wb, fname('النتائج_مع_الأسئلة'));
   };
   if($('#xAbs')) $('#xAbs').onclick = () => downloadXlsx(fname('الغائبون'), 'الغائبون', ['م','اسم الطالب','الرقم الجامعي','الرقم المسلسل'], absentees.map((s, i) => [i+1, s.name || '', String(s.sid || ''), String(s.serial || '')]));
   $('#delRes').onclick = async () => {
@@ -2167,7 +2251,7 @@ function sJoin(pc=''){
     <button class="btn pri" id="st" style="width:100%;margin-top:16px;padding:13px">🚀 بدء الاختبار الآن</button></div></div>`, 'student');
   $('#st').onclick=async()=>{
     try{
-      const code=$('#cd').value.trim(), name=$('#nm').value.trim(), sid=$('#si').value.trim(), nidIn=$('#ni').value.trim();
+      let code=$('#cd').value.trim(), name=$('#nm').value.trim(), sid=$('#si').value.trim(), nidIn=$('#ni').value.trim();
       if(!code||!name||!sid) return toast('أكمل جميع البيانات أولاً');
       if(!auth.currentUser){
         try{ await auth.signInAnonymously(); }
@@ -2177,6 +2261,12 @@ function sJoin(pc=''){
       const cands = Object.values(all).filter(x => x && String(x.code) === code);
       const ex = cands.find(x => examGate(x).ok) || cands[0];
       if(!ex) return toast('كود الدخول غير صحيح أو انتهت صلاحيته');
+      let rosterCands = null;
+      if(ex.restrictStudents && ((ex.rosterV === 2 && Number(ex.rosterCount) > 0) || (Array.isArray(ex.allowedList) && ex.allowedList.length > 0))){
+        try{ rosterCands = await rosterFind(ex, sid, name); }catch{ return toast('تعذّر التحقق من الكشف الآن، حاول مرة أخرى'); }
+        const withSid = rosterCands.filter(c => c.sid);
+        if(withSid.length && withSid.every(c => normSid(c.sid) === normSid(withSid[0].sid))) sid = String(withSid[0].sid);
+      }
       const gate = examGate(ex);
       if(!gate.ok){
         if(gate.reason === 'before') return toast(`⏰ لم يحن موعد هذا الاختبار بعد. موعد الفتح: ${fmtDT(ex.openAt)}`);
@@ -2191,23 +2281,8 @@ function sJoin(pc=''){
         try{ prevAtt = await fb(`attempts/${ex.id}/${attKey(sid)}`); }catch{ prevAtt = true; }
         if(!prevAtt) return toast(`⛔ انتهت مهلة الدخول لهذا الاختبار (${ex.joinCutoff} دقيقة من بدايته). لا يمكن للطلاب الجدد الدخول الآن، راجع معلمك.`);
       }
-      if(ex.restrictStudents && ((ex.rosterV === 2 && Number(ex.rosterCount) > 0) || (Array.isArray(ex.allowedList) && ex.allowedList.length > 0))){
-        let cands = [];
-        if(ex.rosterV === 2){
-          const rk = rKey(sid);
-          let mine = null;
-          if(rk){ try{ mine = await fb(`rosters/${ex.id}/${rk}`); }catch{ return toast('تعذّر التحقق من الكشف الآن، حاول مرة أخرى'); } }
-          cands = mine ? (Array.isArray(mine) ? mine : Object.values(mine)) : [];
-          if(!cands.length && Number(ex.rosterNoId) > 0){
-            let nl = null;
-            try{ nl = await fb(`rosters/${ex.id}/_noid`); }catch{ return toast('تعذّر التحقق من الكشف الآن، حاول مرة أخرى'); }
-            cands = (nl ? (Array.isArray(nl) ? nl : Object.values(nl)) : []).filter(item => item && item.name && nameMatches(name, item.name));
-          }
-        }else{
-          const sNorm = normSid(sid);
-          cands = ex.allowedList.filter(item => item.sid && normSid(item.sid) === sNorm);
-          if(!cands.length) cands = ex.allowedList.filter(item => !item.sid && item.name && nameMatches(name, item.name));
-        }
+      if(rosterCands){
+        const cands = rosterCands;
         if(!cands.length){
           return toast('⛔ عذراً، رقمك الجامعي غير مدرج في قائمة الطلاب المسموح لهم بدخول هذا الاختبار. راجع معلمك.');
         }
@@ -2216,7 +2291,7 @@ function sJoin(pc=''){
           if(wlItem.nh){
             const nidNorm = normNid(nidIn);
             if(nidNorm.length !== 14){ lastErr = '⛔ أدخل الرقم القومي المكوّن من 14 رقماً.'; continue; }
-            const hh = await hashNid(nidNorm, sid);
+            const hh = await hashNid(nidNorm, wlItem.sid || sid);
             if(hh !== wlItem.nh){ lastErr = '⛔ بيانات الدخول غير مطابقة للكشف. تأكد من الرقم الجامعي والرقم القومي.'; continue; }
           }
           if(wlItem.name && !nameMatches(name, wlItem.name)){
