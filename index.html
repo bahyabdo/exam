@@ -934,10 +934,13 @@ async function importExamHtml(file){
     const impList = Array.isArray(restored.allowedList) ? restored.allowedList : [];
     delete restored.rosterV; delete restored.rosterCount; delete restored.rosterNoId;
     if(restored.restrictStudents && impList.length){
-      await rosterSave(newId, impList);
       delete restored.allowedList; restored.rosterV = 2; restored.rosterCount = impList.length; restored.rosterNoId = impList.filter(it => !it.sid).length;
     }
     await fb(`exams/${newId}`, 'PUT', restored);
+    if(restored.rosterV === 2){
+      try{ await rosterSave(newId, impList); }
+      catch(re){ return toast('تم استيراد الاختبار لكن تعذّر حفظ كشف الطلاب (' + re.message + '). افتح الاختبار بزر تعديل واحفظه مرة أخرى.'); }
+    }
     toast(`تم استيراد الاختبار "${restored.title}" بنجاح!`);
     dash();
   }catch(e){ toast('تعذر استيراد الملف: ' + e.message); }
@@ -1494,11 +1497,12 @@ async function builder(id){
         if((M.openAt || M.closeAt) && !data.code) data.code = String(10000000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 90000000));
         if(M.openAt !== origOpenAt) data.schedOff = false;
         const rosterList = M.restrictStudents ? (M.allowedList || []) : [];
-        await rosterSave(eid, rosterList);
         delete data.allowedList;
         data.rosterV = 2; data.rosterCount = rosterList.length;
         data.rosterNoId = rosterList.filter(it => !it.sid).length;
         await fb(`exams/${eid}`, 'PUT', data);
+        try{ await rosterSave(eid, rosterList); }
+        catch(re){ throw new Error('تم حفظ الاختبار لكن تعذّر حفظ كشف الطلاب (' + re.message + '). افتح الاختبار بزر تعديل واحفظه مرة أخرى قبل مشاركته مع الطلاب.'); }
         toast('تم حفظ الاختبار بنجاح — ننصحك بعمل تصدير HTML لحفظ نسخة احتياطية على جهازك');
         dash();
         if(data.openAt && data.openAt > Date.now()){
