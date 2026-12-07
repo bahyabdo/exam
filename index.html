@@ -2248,7 +2248,7 @@ function sJoin(pc=''){
   show(`<div style="max-width:450px;margin:2vh auto"><div class="card">
     <h2 class="center" style="margin-top:4px">🎓 دخول الاختبار — Itqan</h2>
     <div style="background:#fef3c7;border:1px solid #fcd34d;border-radius:12px;padding:12px;margin:12px 0;font-size:13px;color:#92400e;font-weight:700">⚠️ تنبيه: يمنع تبديل التبويبات أو تصوير الشاشة أو استخدام هاتف ثانٍ أو التحدث أثناء الاختبار، وسيتم قفل المحاولة فوراً عند المخالفة.</div>
-    <label>كود الدخول (8 أرقام)</label><input id="cd" dir="ltr" maxlength="8" style="font-size:24px;text-align:center;letter-spacing:.2em;font-weight:800" value="${esc(pc)}">
+    ${pc ? `<input id="cd" type="hidden" value="${esc(pc)}">` : `<label>كود الدخول (8 أرقام)</label><input id="cd" dir="ltr" maxlength="8" style="font-size:24px;text-align:center;letter-spacing:.2em;font-weight:800" value="${esc(pc)}">`}
     <label>اسم الطالب الثلاثي</label><input id="nm" placeholder="اكتب اسمك الكامل">
     <label>الرقم الجامعي / رقم الجلوس</label><input id="si" dir="ltr" placeholder="2026001">
     <label>الرقم القومي (14 رقماً) — مطلوب في الاختبارات المقيّدة بكشف</label><input id="ni" dir="ltr" inputmode="numeric" maxlength="14" placeholder="29901011234567" autocomplete="off">
